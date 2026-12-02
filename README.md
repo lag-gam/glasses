@@ -1,101 +1,128 @@
-# Head-Tilt and Blink Glasses: firmware
+# Head-Tilt and Blink Glasses
 
-EE 186 final project (Spec Rev 2). Two firmwares plus host tests:
+EE 186 final project (Spec Rev 2). A Nucleo-L4R5ZI reads head tilt and both eyelids, decides the gesture, and sends mouse reports to a XIAO ESP32-C3. The ESP32 appears to the laptop as a normal Bluetooth mouse named **Gesture Glasses**.
+
+The gesture logic does not touch hardware. `test/` drives it with simulated sensors, so the behavior can be checked on a laptop before anything is wired.
+
+## Gestures
+
+Defaults live in `firmware/stm32/app/config.h`.
+
+| Gesture | What happens |
+|---|---|
+| Tilt | Cursor, relative to the calibrated neutral pose. Still inside 4°. Up to 1400 px/s at 25°. |
+| One eye closed 180 ms, the other open | Left or right click. The click is sent while the eye is still closed. |
+| Both eyes close within 80 ms | Blink. Never a click. Blinks under 250 ms are logged; longer ones up to 600 ms do nothing. |
+| Both eyes closed together for 600 ms | Toggle left-button drag. A left wink also ends a drag. |
+| Double nod | Toggle scroll mode. Tilt then drives the wheel and horizontal pan. |
+| Head shake, or a short press of B1 | Pause or resume. |
+| Hold B1 for 1.2 s, or type `c` | Calibrate. 2 s eyes open looking ahead, then 2 s eyes closed. |
+
+The cursor freezes while an eye is closed and for 300 ms after a fast head movement, so a click or a nod does not drag the pointer. The first 0.5 s of IMU data at boot becomes a temporary neutral pose. Eye clicks need a real calibration, and that calibration is kept in RAM only.
+
+## Layout
 
 ```
-shared/proto.{h,c}          UART framing between the two boards
-firmware/stm32/app/         gesture logic, no hardware calls (tested on a laptop)
-  config.h                  every threshold and timing, tune here
-  eye.c                     blink / wink / both-eyes-hold classifier
-  head.c                    complementary filter, tilt -> cursor, nod / shake
-  app.c                     state machine: armed / paused / calibrating, clicks, drag, LED
-firmware/stm32/hw/          NUCLEO-L4R5ZI drivers and main loop (HAL)
-firmware/esp32c3/gesture_mouse/   XIAO ESP32-C3 BLE HID mouse (Arduino)
-test/                       simulated sensor tests for the app logic
+shared/proto.{h,c}                UART frames between the two boards
+firmware/stm32/app/               gesture logic (no hardware calls)
+  config.h                        every threshold and timing
+  eye.c                           blink / wink / both-eyes-hold
+  head.c                          tilt, cursor, nod, shake
+  app.c                           armed / paused / calibrating
+firmware/stm32/hw/                NUCLEO-L4R5ZI drivers and main loop
+firmware/stm32/STM32CubeIDE/     CubeIDE project for that firmware
+firmware/esp32c3/gesture_mouse/   XIAO ESP32-C3 BLE HID mouse
+test/                             simulated sensor tests
 ```
 
-## How it fits together
+Interrupts only set flags. The main loop does the work and sleeps with `__WFI` between SysTicks. If the MPU-6050 interrupt wire is missing, the loop polls the IMU at 50 Hz so the cursor still works.
 
 | Source | Rate | Path |
 |---|---|---|
-| MPU-6050 INT (PE7) | 100 Hz | EXTI flag, I2C1 burst read of 14 B, `app_on_imu` |
-| Eye sensors (PA3, PC0) | 200 Hz | TIM6 TRGO starts ADC1 scan (16x oversampled), DMA ping-pong, every 50 ms 10 pairs go to `app_on_eyes` |
-| B1 (PC13) | edge | EXTI flag, 30 ms debounce, `app_on_button` |
-| ESP32 (USART2) | 2 Hz | `PKT_LINK` sets linked / not linked |
+| MPU-6050 INT (PE7) | 100 Hz | I2C1 burst of 14 bytes, then `app_on_imu` |
+| Eye sensors (PA3, PC0) | 200 Hz | TIM6 starts an ADC1 scan, 16x oversampled. Every 50 ms, 10 pairs go to `app_on_eyes` |
+| B1 (PC13) | edge | 30 ms debounce, then `app_on_button` |
+| ESP32 (USART2, PD5/PD6) | on change, and every 500 ms | `PKT_LINK` sets linked or not linked |
+| ST-LINK console (LPUART1) | when you type | commands below |
 
-Interrupts only set flags. Everything else runs in the main loop, which sleeps with `__WFI` between SysTicks. If the MPU INT wire is missing, the loop falls back to polling the IMU at 50 Hz so the cursor still works.
+A frame is `0xA5`, type, length, payload, CRC-8/ATM. The STM32 sends mouse reports and a ping. The ESP32 sends whether a host is connected. `shared/proto.*` is the source; the copies in the ESP32 sketch have to be updated by hand if that file changes.
 
-## Gestures (defaults in `config.h`)
+## LED
 
-- **Cursor**: tilt relative to the calibrated neutral pose. 4° dead zone, speed curve up to 1400 px/s at 25°.
-- **Left / right click**: one eye closed for 180 ms while the other stays open. Fires while the eye is still closed, so it feels immediate.
-- **Blink rejection**: both eyes closing within 80 ms of each other never clicks. Blinks under 250 ms are logged as blinks; longer ones up to 600 ms do nothing.
-- **Drag**: both eyes closed together for 600 ms toggles the left button. A left wink also ends a drag.
-- **Scroll mode**: double nod (down-up-down-up within 1.1 s, each swing above 90 dps). Tilt then drives the wheel and horizontal pan.
-- **Pause**: head shake (3 alternating yaw swings within 1 s) or a short B1 press.
-- **Calibrate**: hold B1 for 1.2 s, or type `c` on the console. Beep, then 2 s eyes open looking straight ahead; low beep, then 2 s eyes closed; high beep means done. A long low tone means the open and closed eye levels were too close (sensor too far from the lid) and the old eye calibration is kept. The head pose and gyro bias are updated either way.
-- The cursor freezes while an eye is closed and for 300 ms after a fast head movement, so clicks and nods do not drag the pointer.
-
-At boot the first 0.5 s of IMU data becomes the neutral pose, so the cursor is usable before calibrating. Eye thresholds need a calibration.
-
-## Building the STM32 firmware
-
-Command line (needs `arm-none-eabi-gcc` and `git`):
-
-```
-cd firmware/stm32
-./fetch_deps.sh       # clones ST HAL + CMSIS into ./deps
-make                  # build/glasses.elf, .bin, .hex
-make flash            # st-flash or STM32_Programmer_CLI
-```
-
-Current size: about 42 KB flash and 12 KB RAM.
-
-In STM32CubeIDE: create a new empty STM32 project for the NUCLEO-L4R5ZI, answer **No** to "initialize peripherals with default mode", delete the generated `main.c`, `stm32l4xx_it.c`, `stm32l4xx_hal_msp.c` and `stm32l4xx_hal_conf.h`, copy in `app/`, `hw/*.c/h` (not the startup `.s`, CubeIDE has its own) and `shared/proto.{c,h}`, and add `app` and `shared` to the include paths. `board.c` does all peripheral setup, so no `.ioc` configuration is needed.
-
-## Building the ESP32-C3 bridge
-
-1. Arduino IDE: add the Espressif boards (esp32 core 3.x), select **XIAO_ESP32C3**.
-2. Library Manager: install **NimBLE-Arduino** 2.x.
-3. Open `firmware/esp32c3/gesture_mouse/gesture_mouse.ino`, flash over USB-C.
-4. **Unplug the USB-C cable before wiring the XIAO to the Nucleo's 3V3.** Both at once back-feeds the Nucleo rail.
-5. On the laptop, pair with "Gesture Glasses" like any Bluetooth mouse.
-
-If you edit `shared/proto.*`, copy the files into the sketch folder again.
-
-## Debug console
-
-Plug CN1 into a laptop instead of the power bank, open the ST-LINK COM port at 115200 8N1.
-
-| Key | Action |
+| State | Color |
 |---|---|
-| `h` | help |
-| `r` | toggle 50 Hz CSV stream: `t, ax, ay, az, gx, gy, gz, eyeL, eyeR, pitch, roll, closeL, closeR, gate, mode` (raw counts; angles in 0.1°; closure in %) |
-| `s` | status: state, angles, eye levels, I2C/link error counts |
-| `p` / `c` / `m` / `b` | pause, calibrate, toggle scroll mode, test beep |
+| No ESP32 link | Blue, blinking |
+| Armed, cursor mode | Green |
+| Scroll mode | Cyan |
+| Paused | Red |
+| Calibrating, and linked | Yellow, blinking |
 
-Paste the CSV into a spreadsheet or Python to choose thresholds. `closeL` / `closeR` are what the blink classifier sees: 0 is your calibrated open level and 100 is closed. It calls the eye closed above 60 and open again below 40.
+Blue overrides every other color, including calibration yellow. Pair first, then calibrate, or listen for the beeps.
 
-## Bring-up order
-
-1. Flash the STM32 with nothing attached. Expect a beep, the help text on the console, and "MPU-6050 not responding". LED blinks blue because there is no ESP yet.
-2. Add the MPU-6050. Reset and check `WHO_AM_I=0x68`. Press `r` and tilt.
-3. **Set the axis mapping** in `config.h` (instructions in the file). With your head level, the UP axis reads about +16384 (1 g). Rebuild. If the console prints the "not a proper rotation" warning, flip one sign.
-4. Add the eye sensors. Watch `eyeL` / `eyeR` while blinking: you want a few hundred counts of change at least. Then calibrate.
-5. Add the ESP32-C3 and pair it. The LED goes green.
-6. Add the LED and buzzer and check every colour in the spec table.
-
-## Tests
+## Build and test on a laptop
 
 ```
 make -C test
 ```
 
-These tests drive `app.c` with simulated eye and IMU signals: blinks (including a staggered one), winks, twitches, drag, the speed curve, the dead zone, double nod and scroll direction, shake pause, button pause, calibration with sensors whose output rises on closure, a failed calibration, the link timeout LED, and protocol framing with corrupted bytes. All 39 checks pass. They also pass under AddressSanitizer and UBSan.
+The tests cover blinks (including a staggered one), winks, twitches, drag, the speed curve, the dead zone, double nod and scroll direction, shake pause, button pause, calibration when the sensor rises on closure, a failed calibration, the link-timeout LED, and protocol framing with corrupted bytes. All 39 checks pass.
 
-## Not verified yet
+## Build the STM32 firmware
 
-- Nothing has run on real hardware. Every threshold in `config.h` is a starting point.
-- The STM32 build compiles and links against the ST HAL with no warnings in project code. The ESP32 sketch is checked against the NimBLE-Arduino 2.6 API but has not been compiled here.
-- Calibration lives in RAM, so it is lost at power-off. Saving it to a flash page is the natural next step.
-- The spec says blue (not linked) overrides every other colour, calibration yellow included. The code follows the spec, so calibrate after pairing, or listen for the beeps.
+Command line, from `firmware/stm32`. Needs `arm-none-eabi-gcc` and `git`. STM32CubeIDE's bundled compiler works too.
+
+```
+./fetch_deps.sh       # clones the ST HAL and CMSIS into ./deps
+make                  # build/glasses.elf, .bin, .hex
+make flash            # st-flash or STM32_Programmer_CLI
+```
+
+The command-line build is about 41 KB of flash and 12 KB of RAM.
+
+STM32CubeIDE: run `./fetch_deps.sh` first, then import `firmware/stm32/STM32CubeIDE`. The project is the NUCLEO-L4R5ZI. `board.c` configures every peripheral, so there is no `.ioc` file.
+
+## Build the ESP32-C3 bridge
+
+1. Arduino IDE: add the Espressif boards (esp32 core 3.x) and select **XIAO_ESP32C3**.
+2. Library Manager: install **NimBLE-Arduino** 2.x.
+3. Open `firmware/esp32c3/gesture_mouse/gesture_mouse.ino` and flash it over USB-C.
+4. Unplug the USB-C cable before wiring the XIAO to the Nucleo's 3V3. Both at once back-feeds the Nucleo rail.
+5. Pair **Gesture Glasses** like any Bluetooth mouse.
+
+## Debug console
+
+Plug CN1 into a laptop and open the ST-LINK serial port at 115200 8N1.
+
+| Key | Action |
+|---|---|
+| `h` | help |
+| `r` | 50 Hz CSV: `t, ax, ay, az, gx, gy, gz, eyeL, eyeR, pitch, roll, closeL, closeR, gate, mode` |
+| `s` | state, angles, eye levels, I2C and link error counts |
+| `p` | pause / resume |
+| `c` | calibrate |
+| `m` | toggle cursor / scroll mode |
+| `b` | test beep |
+
+Angles in the CSV are tenths of a degree. `closeL` and `closeR` are percent closed: 0 is the calibrated open level and 100 is closed. The classifier calls an eye closed above 60 and open again below 40.
+
+## Bring-up
+
+1. Flash the STM32 with nothing attached. Expect a beep, the help text, and `MPU-6050 not responding`. The LED blinks blue.
+2. Add the MPU-6050 (SCL PB8, SDA PB9, INT PE7, 3V3). Reset and check `WHO_AM_I=0x68`. Press `r` and tilt.
+3. Set the axis mapping in `config.h`. With your head level, the accel axis near +16384 is UP. Look down: the axis that goes negative is FWD. Rebuild if the console warns that the mapping is not a proper rotation.
+4. Add the eye sensors. Watch `eyeL` and `eyeR` while blinking; a few hundred counts of change is enough. Then calibrate.
+5. Add the ESP32-C3 and pair it. The LED goes green.
+6. Add the LED (PE9 red, PE11 green, PE13 blue) and the piezo (PA4). Check each color and `b`.
+
+## Where the work stands
+
+Phases 1–7 are on `main`: the UART frame, the eye classifier, head tracking, the state machine and host tests, the Nucleo drivers, the ESP32 bridge, and this CubeIDE project.
+
+Still open, and not yet run on hardware:
+
+- [Phase 8: bring-up on the Nucleo](https://github.com/lag-gam/glasses/issues/1)
+- [Phase 9: IMU axis map and pitch direction](https://github.com/lag-gam/glasses/issues/2)
+- [Phase 10: tune the thresholds from the debug stream](https://github.com/lag-gam/glasses/issues/3)
+- [Phase 11: keep calibration across power-off](https://github.com/lag-gam/glasses/issues/4)
+
+Every number in `config.h` is a starting point. The ESP32 sketch matches the NimBLE-Arduino 2.x API and has not been compiled in this tree.
