@@ -129,7 +129,7 @@ int main(void)
     uint32_t last_imu_ms = HAL_GetTick();
     uint32_t last_ping_ms = 0;
     uint32_t last_mpu_retry_ms = 0;
-    uint8_t  stream_div = 0;
+    uint32_t last_stream_ms = 0;
 
     for (;;) {
         uint32_t now = HAL_GetTick();
@@ -143,8 +143,6 @@ int main(void)
                 imu_sample_t s;
                 mpu_to_sample(&last_raw, &s);
                 app_on_imu(&app, &s, now);
-                if (stream_raw && (++stream_div & 1u))
-                    stream_line(now);
             } else {
                 imu_errors++;
                 if (now - last_mpu_retry_ms > 1000) {   /* bus hiccup: re-init */
@@ -154,6 +152,12 @@ int main(void)
                     mpu_init();
                 }
             }
+        }
+
+        /* Raw stream on its own 50 Hz clock, so the eyes show even with the IMU off. */
+        if (stream_raw && (now - last_stream_ms) >= 20u) {
+            last_stream_ms = now;
+            stream_line(now);
         }
 
         /* Eyes: a 50 ms block of 10 (left, right) pairs. */
