@@ -130,6 +130,7 @@ int main(void)
     uint32_t last_ping_ms = 0;
     uint32_t last_mpu_retry_ms = 0;
     uint32_t last_stream_ms = 0;
+    uint8_t  imu_lost = (who < 0);
 
     for (;;) {
         uint32_t now = HAL_GetTick();
@@ -140,11 +141,18 @@ int main(void)
             g_imu_ready = 0;
             last_imu_ms = now;
             if (mpu_read(&last_raw) == 0) {
+                if (imu_lost) {             /* back on the bus: it powers up asleep */
+                    imu_lost = 0;
+                    who = mpu_init();
+                    console_printf("MPU-6050 back, WHO_AM_I=0x%02X\r\n", who < 0 ? 0 : who);
+                    continue;
+                }
                 imu_sample_t s;
                 mpu_to_sample(&last_raw, &s);
                 app_on_imu(&app, &s, now);
             } else {
                 imu_errors++;
+                imu_lost = 1;
                 if (now - last_mpu_retry_ms > 1000) {   /* bus hiccup: re-init */
                     last_mpu_retry_ms = now;
                     HAL_I2C_DeInit(&hi2c1);
