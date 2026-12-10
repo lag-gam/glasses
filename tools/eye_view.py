@@ -1,77 +1,96 @@
 #!/usr/bin/env python3
 """
-eye_view.py - live view of both eye sensors, for aiming them on the frame.
+eye_view.py - live view of both eye sensors, for aiming and calibrating them.
 
-Pauses the mouse output first, so nothing clicks while you adjust, then shows
-each sensor's raw reading as a bar. Lower means more IR reflected back.
-Aim each sensor so the number changes by a few hundred or more when you
-close that eye. Ctrl-C to quit; the board stays paused (type c in the
-console to calibrate, which also resumes it).
+Shows each sensor's raw reading (lower = more IR reflected back), how closed
+the firmware thinks that eye is, and OPEN / CLOSED as the firmware decides it.
+Board messages (clicks, calibration) print above the live line.
+
+Keys:
+    SPACE  calibrate step by step (start, measure open, close eyes, measure closed)
+    x      cancel calibration
+    p      pause / resume clicks
+    s      status
+    q      quit (Ctrl-C works too)
 
     pip install pyserial
     python3 tools/eye_view.py /dev/cu.usbmodemXXXX
 """
+import select
 import sys
+import termios
 import time
+import tty
 
 import serial
 
-WIDTH = 40
+WIDTH = 30
+FORWARD = b" xps"
 
 
 def bar(v):
-    n = int(v * WIDTH / 4095)
+    n = max(0, min(WIDTH, int(v * WIDTH / 4095)))
     return "#" * n + "." * (WIDTH - n)
-
-
-def read_for(s, sec):
-    end = time.time() + sec
-    out = b""
-    while time.time() < end:
-        out += s.read(4096)
-    return out.decode(errors="replace")
 
 
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: eye_view.py /dev/cu.usbmodemXXXX  (ls /dev/cu.usbmodem* to find it)")
-    s = serial.Serial(sys.argv[1], 115200, timeout=0.1)
+    s = serial.Serial(sys.argv[1], 115200, timeout=0)
 
-    read_for(s, 0.3)
-    streaming = sum(1 for l in read_for(s, 0.3).splitlines() if l[:1].isdigit() and "," in l) > 3
-    s.write(b"s")
-    if "gate=armed" in read_for(s, 0.8):
-        s.write(b"p")          # pause: no clicks or cursor while adjusting
-        read_for(s, 0.3)
-    if not streaming:
+    # Is the CSV stream already on? If not, turn it on.
+    time.sleep(0.3)
+    if b"," not in s.read(4096):
         s.write(b"r")
 
-    lo = [4095, 4095]
-    hi = [0, 0]
-    print("Paused. Watching eyeL / eyeR. Ctrl-C to quit.\n")
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    tty.setcbreak(fd)            # keys arrive one at a time; Ctrl-C still works
+    print("SPACE calibrate · x cancel · p pause · s status · q quit\n")
+
     buf = b""
+    state = ["open", "open"]
     try:
         while True:
+            ready, _, _ = select.select([fd, s.fileno()], [], [], 0.2)
+            if fd in ready:
+                k = sys.stdin.read(1).encode()
+                if k == b"q":
+                    break
+                if k in FORWARD:
+                    s.write(k)
+            if s.fileno() not in ready:
+                continue
             buf += s.read(4096)
             *lines, buf = buf.split(b"\n")
-            for raw in lines[-1:]:
-                f = raw.decode(errors="replace").strip().split(",")
-                if len(f) < 15 or not f[0].isdigit():
-                    continue
-                l, r = int(f[7]), int(f[8])
-                for i, v in enumerate((l, r)):
-                    lo[i] = min(lo[i], v)
-                    hi[i] = max(hi[i], v)
+            live = None
+            for raw in lines:
+                line = raw.decode(errors="replace").strip()
+                f = line.split(",")
+                if len(f) >= 15 and f[0].isdigit():
+                    live = f
+                elif line and not line.startswith("t,"):
+                    sys.stdout.write("\r\033[K" + line + "\n")   # board message
+            if live:
+                eye = (int(live[7]), int(live[8]))
+                pct = (int(live[11]), int(live[12]))
+                for i in (0, 1):     # same 60 / 40 hysteresis as the firmware
+                    if pct[i] > 60:
+                        state[i] = "CLOSED"
+                    elif pct[i] < 40:
+                        state[i] = "open"
                 sys.stdout.write(
-                    f"\rL {l:4d} {bar(l)} swing {hi[0]-lo[0]:4d}   "
-                    f"R {r:4d} {bar(r)} swing {hi[1]-lo[1]:4d} "
+                    f"\r\033[KL {eye[0]:4d} {bar(eye[0])} {pct[0]:4d}% {state[0]:6s}   "
+                    f"R {eye[1]:4d} {bar(eye[1])} {pct[1]:4d}% {state[1]:6s}"
                 )
                 sys.stdout.flush()
     except KeyboardInterrupt:
         pass
-    s.write(b"r")              # stop the stream
-    read_for(s, 0.2)
-    print("\nStopped. Board left paused; type c in the console to calibrate.")
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        s.write(b"r")            # stop the stream
+        time.sleep(0.1)
+        print("\nStopped.")
 
 
 if __name__ == "__main__":
