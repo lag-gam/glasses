@@ -2,6 +2,7 @@
 #include "config.h"
 #include "proto.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define AUTO_NEUTRAL_SAMPLES 50      /* 0.5 s at boot */
@@ -132,6 +133,14 @@ static void finish_calibration(app_t *a)
             bias[i] = o->sum_gyr[i] / (float)o->n_imu;
         }
         head_set_neutral(&a->head, head_accel_pitch(acc), head_accel_roll(acc), bias);
+    }
+
+    if (o->n_eye > 0 && c->n_eye > 0) {
+        char m[96];
+        snprintf(m, sizeof m, "cal: L open=%d closed=%d (gap %d)  R open=%d closed=%d (gap %d)  need %d",
+                 (int)open_l, (int)closed_l, (int)(open_l - closed_l),
+                 (int)open_r, (int)closed_r, (int)(open_r - closed_r), EYE_MIN_SPAN_COUNTS);
+        say(a, m);
     }
 
     eye_reset_episode(&a->eye);
