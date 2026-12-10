@@ -17,6 +17,7 @@ Keys:
     python3 tools/eye_view.py /dev/cu.usbmodemXXXX
 """
 import select
+import shutil
 import sys
 import termios
 import time
@@ -24,7 +25,7 @@ import tty
 
 import serial
 
-WIDTH = 30
+WIDTH = 12
 FORWARD = b" xps"
 
 
@@ -61,7 +62,11 @@ def main():
                     s.write(k)
             if s.fileno() not in ready:
                 continue
-            buf += s.read(4096)
+            try:
+                buf += s.read(4096)
+            except serial.SerialException:
+                print("\n\nBoard disconnected (USB unplugged or reset). Plug it back in and rerun.")
+                return
             *lines, buf = buf.split(b"\n")
             live = None
             for raw in lines:
@@ -79,17 +84,20 @@ def main():
                         state[i] = "CLOSED"
                     elif pct[i] < 40:
                         state[i] = "open"
-                sys.stdout.write(
-                    f"\r\033[KL {eye[0]:4d} {bar(eye[0])} {pct[0]:4d}% {state[0]:6s}   "
-                    f"R {eye[1]:4d} {bar(eye[1])} {pct[1]:4d}% {state[1]:6s}"
-                )
+                text = (f"L {eye[0]:4d} {bar(eye[0])} {state[0]:6s} {pct[0]:4d}%  |  "
+                        f"R {eye[1]:4d} {bar(eye[1])} {state[1]:6s} {pct[1]:4d}%")
+                cols = shutil.get_terminal_size((80, 24)).columns
+                sys.stdout.write("\r\033[K" + text[:cols - 1])   # never wrap
                 sys.stdout.flush()
     except KeyboardInterrupt:
         pass
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
-        s.write(b"r")            # stop the stream
-        time.sleep(0.1)
+        try:
+            s.write(b"r")        # stop the stream
+            time.sleep(0.1)
+        except serial.SerialException:
+            pass
         print("\nStopped.")
 
 
