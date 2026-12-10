@@ -387,6 +387,62 @@ static void test_clicks_only(void)
     CHECK(app.gate == GATE_ARMED, "button still resumes");
 }
 
+/* Space-bar calibration with a small but clean change, like a sensor aimed
+ * at the eyelid rather than covered by a finger. Noise is +-10 counts. */
+static void step_cal(void)
+{
+    app_cal_step(&app, now);                 /* start */
+    step_ms(500);
+    app_cal_step(&app, now);                 /* measure open */
+    step_ms(CAL_SETTLE_MS + CAL_STEP_SAMPLE_MS + 50);
+    eye_closed[0] = eye_closed[1] = 1;
+    step_ms(300);
+    app_cal_step(&app, now);                 /* measure closed */
+    step_ms(CAL_SETTLE_MS + CAL_STEP_SAMPLE_MS + 50);
+    eye_closed[0] = eye_closed[1] = 0;
+    step_ms(500);
+}
+
+static void test_step_calibration(void)
+{
+    printf("space-bar calibration\n");
+    open_lvl[0] = 2000; closed_lvl[0] = 1940;      /* 60-count change */
+    open_lvl[1] = 3000; closed_lvl[1] = 2930;      /* 70-count change */
+
+    int s = nrep;
+    app_cal_step(&app, now);
+    step_ms(5000);                                 /* waits as long as it takes */
+    CHECK(app.gate == GATE_CALIBRATING, "waits for SPACE before measuring");
+    app_cal_cancel(&app, now);
+    step_ms(100);
+    CHECK(app.gate == GATE_ARMED, "x cancels");
+
+    step_cal();
+    CHECK(app.gate == GATE_ARMED && app.calibrated, "60-70 count change passes (noise-based check)");
+    CHECK(fabsf(app.eye.ch[0].open_level - 2000) < 10 && fabsf(app.eye.ch[0].closed_level - 1940) < 10,
+          "left levels learned (open %.0f, closed %.0f)", app.eye.ch[0].open_level, app.eye.ch[0].closed_level);
+    CHECK(count_presses(s, 0xFF) == 0, "no clicks during calibration");
+
+    s = nrep;
+    close_eyes(1, 0, 350);
+    close_eyes(0, 1, 350);
+    close_eyes(1, 1, 150);
+    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 1 && count_presses(s, MOUSE_BTN_RIGHT) == 1,
+          "small-change sensors: each wink clicks once, blink ignored");
+
+    s = nrep;
+    step_ms(3000);
+    CHECK(count_presses(s, 0xFF) == 0, "no stray clicks with eyes open");
+
+    closed_lvl[1] = 2985;                          /* right eye: 15 counts, inside the noise */
+    step_cal();
+    CHECK(fabsf(app.eye.ch[1].closed_level - 2930) < 10, "15-count change rejected, old levels kept");
+
+    app_cal_step(&app, now);
+    step_ms(CAL_STEP_TIMEOUT_MS + 100);
+    CHECK(app.gate == GATE_ARMED, "gives up after %d s with no key", CAL_STEP_TIMEOUT_MS / 1000);
+}
+
 static void test_link(void)
 {
     printf("link\n");
@@ -422,6 +478,7 @@ int main(void)
         test_pause();
     }
     test_calibration();
+    test_step_calibration();
     test_link();
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");
     return fails ? 1 : 0;
