@@ -50,7 +50,10 @@ static void print_help(void)
                   "  r  toggle raw sensor stream (50 Hz CSV)\r\n"
                   "  s  status\r\n"
                   "  p  pause / resume\r\n"
-                  "  c  calibrate (same as holding B1)\r\n"
+                  "  c  calibrate, timed: 2 s open, 2 s closed (same as holding B1)\r\n"
+                  " SPC calibrate step by step: SPACE to start, SPACE to measure open,\r\n"
+                  "     close eyes then SPACE to measure closed\r\n"
+                  "  x  cancel calibration\r\n"
                   "  m  toggle cursor / scroll mode\r\n"
                   "  b  test beep\r\n");
 }
@@ -85,6 +88,8 @@ static void handle_console(uint32_t now)
         case 's': print_status(); break;
         case 'p': app_toggle_pause(&app, now); break;
         case 'c': app_start_calibration(&app, now); break;
+        case ' ': app_cal_step(&app, now); break;
+        case 'x': app_cal_cancel(&app, now); break;
         case 'm': app.scroll_mode ^= 1u; break;
         case 'b': buzzer_beep(3000, 150); break;
         default: break;

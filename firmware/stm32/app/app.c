@@ -2,6 +2,7 @@
 #include "config.h"
 #include "proto.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -96,32 +97,103 @@ void app_toggle_pause(app_t *a, uint32_t now)
     }
 }
 
-void app_start_calibration(app_t *a, uint32_t now)
+static void begin_calibration(app_t *a, uint32_t now, int stepped)
 {
     release_all(a);
     a->gate = GATE_CALIBRATING;
-    a->cal_phase = CAL_OPEN;
+    a->cal_stepped = (uint8_t)stepped;
+    a->cal_phase = stepped ? CAL_WAIT_OPEN : CAL_OPEN;
     a->cal_phase_start_ms = now;
     cal_clear(&a->cal_open);
     cal_clear(&a->cal_closed);
     a->io->beep(TONE_CAL_STEP, 120);
+}
+
+void app_start_calibration(app_t *a, uint32_t now)
+{
+    begin_calibration(a, now, 0);
     say(a, "cal: eyes open, look straight ahead");
+}
+
+/* Key-driven calibration, one press per step:
+ *   1st press: start; keep eyes open and look ahead
+ *   2nd press: measure open for CAL_STEP_SAMPLE_MS (beep when done)
+ *   3rd press: close both eyes, then press; measure closed (beep when done) */
+void app_cal_step(app_t *a, uint32_t now)
+{
+    if (a->gate != GATE_CALIBRATING) {
+        begin_calibration(a, now, 1);
+        say(a, "cal: eyes OPEN, look straight ahead, press SPACE");
+        return;
+    }
+    if (!a->cal_stepped)
+        return;
+    if (a->cal_phase == CAL_WAIT_OPEN) {
+        a->cal_phase = CAL_OPEN;
+        a->cal_phase_start_ms = now;
+        say(a, "cal: measuring open...");
+    } else if (a->cal_phase == CAL_WAIT_CLOSED) {
+        a->cal_phase = CAL_CLOSED;
+        a->cal_phase_start_ms = now;
+        say(a, "cal: measuring closed, keep them shut until the beep...");
+    }
+    /* presses while measuring are ignored */
+}
+
+void app_cal_cancel(app_t *a, uint32_t now)
+{
+    (void)now;
+    if (a->gate != GATE_CALIBRATING)
+        return;
+    a->gate = GATE_ARMED;
+    a->cal_stepped = 0;
+    eye_reset_episode(&a->eye);
+    a->io->beep(TONE_CAL_FAIL, 200);
+    say(a, "cal: cancelled, kept old calibration");
+}
+
+static float cal_mean(const cal_accum_t *c, int ch)
+{
+    return c->n_eye ? c->sum_eye[ch] / (float)c->n_eye : 0.0f;
+}
+
+static float cal_std(const cal_accum_t *c, int ch)
+{
+    if (c->n_eye < 2)
+        return 0.0f;
+    float m = cal_mean(c, ch);
+    float v = c->sum_sq_eye[ch] / (float)c->n_eye - m * m;
+    return v > 0.0f ? sqrtf(v) : 0.0f;
+}
+
+/* Smallest open/closed gap we trust for one eye: a fixed floor, or
+ * EYE_MIN_SNR times the larger of its open and closed noise. */
+static float cal_needed_gap(const cal_accum_t *o, const cal_accum_t *c, int ch)
+{
+    float n = fmaxf(cal_std(o, ch), cal_std(c, ch));
+    return fmaxf((float)EYE_MIN_SPAN_COUNTS, EYE_MIN_SNR * n);
 }
 
 static void finish_calibration(app_t *a)
 {
     cal_accum_t *o = &a->cal_open, *c = &a->cal_closed;
-    int ok = o->n_eye > 0 && c->n_eye > 0 && o->n_imu > 0;
-    float open_l = 0, open_r = 0, closed_l = 0, closed_r = 0;
+    int have = o->n_eye > 0 && c->n_eye > 0;
+    int pass[2] = { 0, 0 };
+    float open[2], closed[2], gap[2], need[2];
 
+    for (int ch = 0; ch < 2; ch++) {
+        open[ch]   = cal_mean(o, ch);
+        closed[ch] = cal_mean(c, ch);
+        gap[ch]    = open[ch] - closed[ch];
+        need[ch]   = cal_needed_gap(o, c, ch);
+        pass[ch]   = have && fabsf(gap[ch]) >= need[ch];
+    }
+
+    int ok = have && o->n_imu > 0 && pass[EYE_L] && pass[EYE_R];
     if (ok) {
-        open_l   = o->sum_eye[EYE_L] / (float)o->n_eye;
-        open_r   = o->sum_eye[EYE_R] / (float)o->n_eye;
-        closed_l = c->sum_eye[EYE_L] / (float)c->n_eye;
-        closed_r = c->sum_eye[EYE_R] / (float)c->n_eye;
         eye_t trial = a->eye;      /* only commit if both eyes pass */
-        ok = eye_set_levels(&trial, EYE_L, open_l, closed_l) &&
-             eye_set_levels(&trial, EYE_R, open_r, closed_r);
+        ok = eye_set_levels(&trial, EYE_L, open[EYE_L], closed[EYE_L]) &&
+             eye_set_levels(&trial, EYE_R, open[EYE_R], closed[EYE_R]);
         if (ok)
             a->eye = trial;
     }
@@ -135,23 +207,31 @@ static void finish_calibration(app_t *a)
         head_set_neutral(&a->head, head_accel_pitch(acc), head_accel_roll(acc), bias);
     }
 
-    if (o->n_eye > 0 && c->n_eye > 0) {
-        char m[96];
-        snprintf(m, sizeof m, "cal: L open=%d closed=%d (gap %d)  R open=%d closed=%d (gap %d)  need %d",
-                 (int)open_l, (int)closed_l, (int)(open_l - closed_l),
-                 (int)open_r, (int)closed_r, (int)(open_r - closed_r), EYE_MIN_SPAN_COUNTS);
-        say(a, m);
+    if (have) {
+        char m[128];
+        for (int ch = 0; ch < 2; ch++) {
+            snprintf(m, sizeof m, "cal: %s open=%d closed=%d gap=%d noise=%d need=%d  %s",
+                     ch == EYE_L ? "L" : "R", (int)open[ch], (int)closed[ch], (int)gap[ch],
+                     (int)fmaxf(cal_std(o, ch), cal_std(c, ch)), (int)need[ch],
+                     pass[ch] ? "ok" : "TOO SMALL");
+            say(a, m);
+        }
     }
 
     eye_reset_episode(&a->eye);
     a->gate = GATE_ARMED;
+    a->cal_stepped = 0;
     if (ok) {
         a->calibrated = 1;
         a->io->beep(TONE_CAL_OK, 250);
         say(a, "cal: done");
     } else {
         a->io->beep(TONE_CAL_FAIL, 700);
-        say(a, "cal: eye levels too close, kept old eye calibration (head pose updated)");
+        if (!pass[EYE_L] && !pass[EYE_R])
+            say(a, "cal: neither eye changed enough, kept old eye calibration");
+        else
+            say(a, pass[EYE_L] ? "cal: RIGHT eye changed too little, kept old eye calibration"
+                               : "cal: LEFT eye changed too little, kept old eye calibration");
     }
 }
 
@@ -266,10 +346,13 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
     a->raw_eye[EYE_R] = right;
 
     if (a->gate == GATE_CALIBRATING) {
-        if (after(now, a->cal_phase_start_ms + CAL_SETTLE_MS)) {
+        int measuring = a->cal_phase == CAL_OPEN || a->cal_phase == CAL_CLOSED;
+        if (measuring && after(now, a->cal_phase_start_ms + CAL_SETTLE_MS)) {
             cal_accum_t *c = a->cal_phase == CAL_OPEN ? &a->cal_open : &a->cal_closed;
             c->sum_eye[EYE_L] += left;
             c->sum_eye[EYE_R] += right;
+            c->sum_sq_eye[EYE_L] += (float)left * (float)left;
+            c->sum_sq_eye[EYE_R] += (float)right * (float)right;
             c->n_eye++;
         }
         return;
@@ -363,7 +446,25 @@ void app_tick(app_t *a, uint32_t now)
     }
 
     /* calibration phases */
-    if (a->gate == GATE_CALIBRATING) {
+    if (a->gate == GATE_CALIBRATING && a->cal_stepped) {
+        uint32_t measure_ms = CAL_SETTLE_MS + CAL_STEP_SAMPLE_MS;
+        int waiting = a->cal_phase == CAL_WAIT_OPEN || a->cal_phase == CAL_WAIT_CLOSED;
+        if (waiting && after(now, a->cal_phase_start_ms + CAL_STEP_TIMEOUT_MS)) {
+            app_cal_cancel(a, now);
+        } else if (a->cal_phase == CAL_OPEN && after(now, a->cal_phase_start_ms + measure_ms)) {
+            char m[96];
+            snprintf(m, sizeof m, "cal: open measured  L=%d (noise %d)  R=%d (noise %d)",
+                     (int)cal_mean(&a->cal_open, EYE_L), (int)cal_std(&a->cal_open, EYE_L),
+                     (int)cal_mean(&a->cal_open, EYE_R), (int)cal_std(&a->cal_open, EYE_R));
+            say(a, m);
+            a->cal_phase = CAL_WAIT_CLOSED;
+            a->cal_phase_start_ms = now;
+            a->io->beep(TONE_CAL_CLOSE, 300);
+            say(a, "cal: now CLOSE both eyes and press SPACE (open them at the next beep)");
+        } else if (a->cal_phase == CAL_CLOSED && after(now, a->cal_phase_start_ms + measure_ms)) {
+            finish_calibration(a);
+        }
+    } else if (a->gate == GATE_CALIBRATING) {
         if (a->cal_phase == CAL_OPEN && after(now, a->cal_phase_start_ms + CAL_OPEN_MS)) {
             a->cal_phase = CAL_CLOSED;
             a->cal_phase_start_ms = now;

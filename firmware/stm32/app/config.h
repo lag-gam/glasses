@@ -72,7 +72,8 @@
 #define EYE_OPEN_FRAC          0.40f       /* closure fraction to call "open" (hysteresis) */
 #define EYE_DEBOUNCE_SAMPLES   2           /* 10 ms at 200 Hz */
 #define EYE_BASELINE_SHIFT     9           /* open-level tracking, tau ~ 2.5 s */
-#define EYE_MIN_SPAN_COUNTS    120         /* open/closed gap below this = bad calibration */
+#define EYE_MIN_SPAN_COUNTS    30          /* open/closed gap floor, in counts */
+#define EYE_MIN_SNR            6.0f        /* and the gap must be this many times the noise */
 
 #define BLINK_SYNC_MS          80          /* both eyes closing within this = blink candidate */
 #define BLINK_MAX_MS           250         /* blinks shorter than this are ignored */
@@ -91,6 +92,8 @@
 #define CAL_OPEN_MS            2000        /* eyes open, look straight ahead */
 #define CAL_CLOSED_MS          2000        /* eyes closed */
 #define CAL_SETTLE_MS          400         /* ignore this much after each beep */
+#define CAL_STEP_SAMPLE_MS     1000        /* step calibration: measure this long per key press */
+#define CAL_STEP_TIMEOUT_MS    60000       /* step calibration: give up waiting for a key */
 
 /* ---------- link ---------- */
 #define LINK_TIMEOUT_MS        1500        /* no LINK packet for this long = not linked */
