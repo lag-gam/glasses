@@ -355,6 +355,38 @@ static void test_calibration(void)
           "failed calibration keeps previous eye levels");
 }
 
+static void test_clicks_only(void)
+{
+    printf("clicks only: everything but winks is off\n");
+    int s = nrep, dx, dy, wh, pan;
+    move_to(0, 20, 200); step_ms(1000);
+    move_to(15, 0, 300); step_ms(1000);
+    sum_motion(s, &dx, &dy, &wh, &pan);
+    CHECK(dx == 0 && dy == 0 && wh == 0 && pan == 0, "tilt: no cursor or scroll motion");
+    move_to(0, 0, 300); step_ms(400);
+
+    s = nrep;
+    close_eyes(1, 1, 800);
+    CHECK(!app.dragging && count_presses(s, 0xFF) == 0, "both eyes held 800 ms: no drag");
+
+    nod_twice();
+    CHECK(app.scroll_mode == 0 && led[1] == LED_G_MAX && led[2] == 0, "double nod: stays in cursor mode, green");
+
+    shake();
+    CHECK(app.gate == GATE_ARMED, "head shake: does not pause");
+
+    s = nrep;
+    close_eyes(1, 0, 350);
+    close_eyes(0, 1, 350);
+    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 1 && count_presses(s, MOUSE_BTN_RIGHT) == 1,
+          "winks still click after all that");
+
+    button = 1; step_ms(200); button = 0; step_ms(200);
+    CHECK(app.gate == GATE_PAUSED, "button still pauses");
+    button = 1; step_ms(200); button = 0; step_ms(200);
+    CHECK(app.gate == GATE_ARMED, "button still resumes");
+}
+
 static void test_link(void)
 {
     printf("link\n");
@@ -377,13 +409,18 @@ int main(void)
         return 1;
     }
     app_init(&app, &io);
+    printf("=== %s ===\n", CLICKS_ONLY ? "CLICKS_ONLY=1" : "full gesture set");
     test_protocol();
     test_boot();
     test_blinks();
-    test_drag();
-    test_cursor();
-    test_scroll();
-    test_pause();
+    if (CLICKS_ONLY) {
+        test_clicks_only();
+    } else {
+        test_drag();
+        test_cursor();
+        test_scroll();
+        test_pause();
+    }
     test_calibration();
     test_link();
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");
