@@ -222,7 +222,9 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     }
 
     if (ev == HEAD_EV_SHAKE) {
+#if ENABLE_SHAKE_PAUSE
         app_toggle_pause(a, now);
+#endif
         return;
     }
 
@@ -230,6 +232,9 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         return;
 
     if (ev == HEAD_EV_DOUBLE_NOD) {
+#if !ENABLE_SCROLL_MODE
+        return;
+#endif
         a->scroll_mode ^= 1u;
         head_clear_motion(&a->head);
         a->io->beep(TONE_MODE, a->scroll_mode ? 200 : 80);
@@ -237,6 +242,10 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         return;
     }
 
+#if !ENABLE_CURSOR
+    head_clear_motion(&a->head);
+    return;
+#endif
     int8_t dx, dy, wheel, pan;
     int hold = head_gesture_busy(&a->head, now);
 #if CURSOR_HOLD_DURING_WINK
@@ -290,6 +299,9 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
         say(a, "right click");
         break;
     case EYE_EV_BOTH_HOLD:
+#if !ENABLE_DRAG
+        break;
+#endif
         if (a->dragging) {
             stop_drag(a);
             a->io->beep(TONE_DRAG_OFF, 120);

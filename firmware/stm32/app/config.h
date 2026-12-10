@@ -5,6 +5,20 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+/* ---------- which gestures are on ----------
+ * CLICKS_ONLY 1: winks are the only output (left / right click). Head tilt,
+ * scroll mode (double nod), drag (both eyes held) and shake-to-pause are off,
+ * which keeps A/B tests of eye-sensor placement simple. Set it to 0 for the
+ * full gesture set. The B1 button and the console still pause and calibrate.
+ */
+#ifndef CLICKS_ONLY
+#define CLICKS_ONLY            1
+#endif
+#define ENABLE_CURSOR          (!CLICKS_ONLY)   /* head tilt moves the cursor */
+#define ENABLE_SCROLL_MODE     (!CLICKS_ONLY)   /* double nod toggles scroll */
+#define ENABLE_DRAG            (!CLICKS_ONLY)   /* both eyes held toggles drag */
+#define ENABLE_SHAKE_PAUSE     (!CLICKS_ONLY)   /* head shake pauses */
+
 /* ---------- sample rates (must match board.c timer setup) ---------- */
 #define IMU_RATE_HZ            100
 #define EYE_RATE_HZ            200
