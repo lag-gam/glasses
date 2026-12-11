@@ -32,7 +32,8 @@ CONFIG = os.path.join(REPO, "firmware", "stm32", "app", "config.h")
 
 GATES = {0: "armed", 1: "paused", 2: "calibrating"}
 COL_AX, COL_EYE_L, COL_EYE_R, COL_CLOSE_L, COL_CLOSE_R, COL_GATE = 1, 7, 8, 11, 12, 13
-PINNED_LOW, PINNED_HIGH, GOOD_SWING = 300, 3900, 100   # match EYE_PINNED_* in config.h
+PINNED_LOW, PINNED_HIGH = 300, 3900       # match EYE_PINNED_* in config.h
+GOOD_SWING = 40     # firmware needs 30 (EYE_MIN_SPAN_COUNTS) and 6x noise; 40 leaves margin
 EYE_LINE = re.compile(r"eye: (miss, )?(.*?) (\d+)ms peak L=(-?\d+) R=(-?\d+)")
 
 TRIALS = [
@@ -159,6 +160,7 @@ def aim(b):
     """Live readout until SPACE or k. Each sensor should be in range and swing when you blink."""
     out("Live readings from the last 2 s. Blink slowly a few times while you adjust.")
     out(f"Good: 'in range' (not near 0 or 4095) and a blink swing of {GOOD_SWING}+.")
+    out("(Calibration itself needs 30+ counts and 6x the sensor's noise.)")
     out("SPACE to calibrate, k to skip and keep the current calibration.\n")
     while True:
         k = b.pump(0.1)
