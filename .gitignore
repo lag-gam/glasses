@@ -20,3 +20,5 @@ firmware/stm32/STM32CubeIDE/.settings/
 .DS_Store
 test/replay
 logs/
+test/test_mount
+test/test_mount.dSYM/

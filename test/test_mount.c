@@ -1,0 +1,112 @@
+/* Head tracking with the IMU mounted the way it is on the glasses: on its
+ * side, gravity along sensor -Y, not the +Z that config.h's axis map assumes.
+ * Uses config.h's PTR_LEFT (learned on the real glasses) for the left axis. */
+#include "head.h"
+#include "config.h"
+
+#include <math.h>
+#include <stdio.h>
+
+static int failures;
+#define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static float U[3], L[3], F[3];      /* true head axes in sensor coordinates */
+
+static void norm(float v[3]) { float n = sqrtf(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); for (int i = 0; i < 3; i++) v[i] /= n; }
+
+static void axes(void)
+{
+    float g[3] = { -0.14f, -1.00f, -0.29f };   /* measured at rest, glasses on */
+    float l[3] = { PTR_LEFT_X, PTR_LEFT_Y, PTR_LEFT_Z };
+    norm(g);
+    float d = l[0]*g[0] + l[1]*g[1] + l[2]*g[2];
+    for (int i = 0; i < 3; i++) { U[i] = g[i]; L[i] = l[i] - d * g[i]; }
+    norm(L);
+    F[0] = L[1]*U[2] - L[2]*U[1];
+    F[1] = L[2]*U[0] - L[0]*U[2];
+    F[2] = L[0]*U[1] - L[1]*U[0];
+}
+
+/* Sample for a head pitched (chin down +) and rolled (right ear down +),
+ * turning at the given head-frame rates (dps). */
+static imu_sample_t pose(float pitch, float roll, const float rate_head[3])
+{
+    float p = pitch / 57.29578f, r = roll / 57.29578f;
+    float a[3] = { -sinf(p), sinf(r) * cosf(p), cosf(r) * cosf(p) };  /* world up in head frame */
+    imu_sample_t s;
+    for (int i = 0; i < 3; i++) {
+        s.acc[i] = F[i]*a[0] + L[i]*a[1] + U[i]*a[2];
+        s.gyr[i] = F[i]*rate_head[0] + L[i]*rate_head[1] + U[i]*rate_head[2] + 0.8f;  /* + gyro bias */
+    }
+    return s;
+}
+
+static void hold(head_t *h, float pitch, float roll, float secs, uint32_t *now)
+{
+    static const float still[3] = { 0, 0, 0 };
+    for (int i = 0; i < secs * 50; i++) {
+        imu_sample_t s = pose(pitch, roll, still);
+        *now += 20;
+        head_update(h, &s, 0.02f, *now);
+    }
+}
+
+static void neutral(head_t *h, float pitch, float roll)
+{
+    static const float still[3] = { 0, 0, 0 };
+    imu_sample_t s = pose(pitch, roll, still);
+    float acc[3], gyr[3];
+    head_map(&s, acc, gyr);
+    head_set_frame_neutral(h, acc, gyr);
+}
+
+int main(void)
+{
+    axes();
+    head_t h;
+    uint32_t now = 1000;
+    head_init(&h);
+    neutral(&h, 0, 0);
+    hold(&h, 0, 0, 2, &now);
+    CHECK(fabsf(head_rel_pitch(&h)) < 1 && fabsf(head_rel_roll(&h)) < 1,
+          "at rest: pitch %.1f roll %.1f, want 0 0", head_rel_pitch(&h), head_rel_roll(&h));
+
+    hold(&h, 12, 0, 5, &now);
+    CHECK(fabsf(head_rel_pitch(&h) - 12) < 1.5f && fabsf(head_rel_roll(&h)) < 1.5f,
+          "chin down 12: pitch %.1f roll %.1f", head_rel_pitch(&h), head_rel_roll(&h));
+    hold(&h, -12, 0, 5, &now);
+    CHECK(fabsf(head_rel_pitch(&h) + 12) < 1.5f, "chin up 12: pitch %.1f", head_rel_pitch(&h));
+    hold(&h, 0, 15, 5, &now);
+    CHECK(fabsf(head_rel_roll(&h) - 15) < 1.5f && fabsf(head_rel_pitch(&h)) < 1.5f,
+          "right ear down 15: pitch %.1f roll %.1f", head_rel_pitch(&h), head_rel_roll(&h));
+    hold(&h, 0, -15, 5, &now);
+    CHECK(fabsf(head_rel_roll(&h) + 15) < 1.5f, "left ear down 15: roll %.1f", head_rel_roll(&h));
+
+    /* Gyro axes: nodding is rate[1], turning is rate[2]. */
+    float nod[3] = { 0, 50, 0 }, turn[3] = { 0, 0, 50 };
+    imu_sample_t s = pose(0, 0, nod);
+    head_update(&h, &s, 0.02f, now += 20);
+    CHECK(fabsf(h.rate[1] - 50) < 2 && fabsf(h.rate[2]) < 2, "nod: rate %.1f %.1f %.1f", h.rate[0], h.rate[1], h.rate[2]);
+    s = pose(0, 0, turn);
+    head_update(&h, &s, 0.02f, now += 20);
+    CHECK(fabsf(h.rate[2] - 50) < 2 && fabsf(h.rate[1]) < 2, "turn: rate %.1f %.1f %.1f", h.rate[0], h.rate[1], h.rate[2]);
+
+    /* Calibrated while slouched 20 deg chin down: that becomes zero, and
+     * a further 10 deg reads as 10, with no wrap. */
+    head_init(&h);
+    neutral(&h, 20, 0);
+    hold(&h, 20, 0, 2, &now);
+    CHECK(fabsf(head_rel_pitch(&h)) < 1, "slouched rest: pitch %.1f", head_rel_pitch(&h));
+    hold(&h, 30, 0, 5, &now);
+    CHECK(fabsf(head_rel_pitch(&h) - 10) < 1.5f, "slouched +10: pitch %.1f", head_rel_pitch(&h));
+
+    /* z (recenter) while tilted makes that pose the new zero. */
+    hold(&h, 5, 8, 5, &now);
+    head_recenter(&h);
+    hold(&h, 5, 8, 2, &now);
+    CHECK(fabsf(head_rel_pitch(&h)) < 1 && fabsf(head_rel_roll(&h)) < 1,
+          "after recenter: pitch %.1f roll %.1f", head_rel_pitch(&h), head_rel_roll(&h));
+
+    printf(failures ? "%d FAILED\n" : "mount: ALL PASSED\n", failures);
+    return failures != 0;
+}
