@@ -5,11 +5,12 @@ gesture_test.py - guided test of the eye gestures and head axes, with a scorecar
     python3.12 tools/gesture_test.py /dev/cu.usbmodemXXXX
 
 Four steps, each one skippable with k:
-  1. Calibrate the eyes (SPACE-driven).
+  1. Aim the sensors with a live readout, then run the board's timed
+     calibration (the 'c' key: 2 s eyes open, 2 s closed).
   2. Check the IMU axis mapping from three head poses, against config.h.
-  3. Prompted trials: left winks, right winks, natural blinks, both-eyes holds.
-     The board is paused, so nothing clicks on the laptop, but the firmware
-     still reports every eye episode and why a gesture missed.
+  3. Prompted trials: left winks, right winks, natural blinks, both-eyes holds,
+     scored from the clicks and drags the board logs. The board is armed, so
+     turn the laptop's Bluetooth off first if you don't want real clicks.
   4. Free practice with the board armed: try the real drag and drop.
 
 q quits at any point. Everything is logged to logs/ (git-ignored).
@@ -34,7 +35,9 @@ GATES = {0: "armed", 1: "paused", 2: "calibrating"}
 COL_AX, COL_EYE_L, COL_EYE_R, COL_CLOSE_L, COL_CLOSE_R, COL_GATE = 1, 7, 8, 11, 12, 13
 PINNED_LOW, PINNED_HIGH = 300, 3900       # match EYE_PINNED_* in config.h
 GOOD_SWING = 40     # firmware needs 30 (EYE_MIN_SPAN_COUNTS) and 6x noise; 40 leaves margin
-EYE_LINE = re.compile(r"eye: (miss, )?(.*?) (\d+)ms peak L=(-?\d+) R=(-?\d+)")
+# Board log lines -> the gesture that produced them.
+ACTIONS = [("drag released (wink)", "wink L"), ("left click", "wink L"), ("right click", "wink R"),
+           ("drag held", "both held"), ("drag released", "both held")]
 
 TRIALS = [
     ("wink L", "wink your LEFT eye, about half a second", 8),
@@ -187,23 +190,18 @@ def calibrate(b):
     out("a few millimetres away, not at the cheek or the lower lid.")
     while aim(b) == " ":
         start = len(b.msgs)
-        b.send(b" ")
-        out("Eyes OPEN, looking at the screen. Press SPACE.")
-        b.key(" ")
-        b.send(b" ")
-        if not b.msg_since(start, ["open measured"], 6):
-            out("No answer from the board; is it calibrating? Try again.")
+        out("Eyes OPEN, looking at the screen, for 2 s...")
+        b.send(b"c")
+        if not b.msg_since(start, ["close both eyes"], 5):
+            out("No answer from the board. Try again.")
             continue
-        out("Now CLOSE both eyes and press SPACE. Keep them shut until the beep.")
-        b.key(" ")
-        b.send(b" ")
-        res = b.msg_since(start, ["cal: done", "kept old", "cancelled"], 8)
+        out("CLOSE both eyes now. Open them at the next beep.\a")
+        res = b.msg_since(start, ["cal: done", "too close", "kept old"], 5)
+        b.wait(0.5)
         if res and "cal: done" in res:
-            b.wait(0.5)
             out("Calibrated.")
             return
-        b.wait(0.5)
-        out("Calibration did not pass. Re-aim the sensor named above, then try again.\n")
+        out("Calibration did not pass. Re-aim, then try again (or k to skip).\n")
 
 
 # ---------- 2. head axes ----------
@@ -286,30 +284,22 @@ def axes(b):
 
 # ---------- 3. trials ----------
 
-def parse_eye(text):
-    m = EYE_LINE.match(text)
-    if not m:
-        return None
-    return {"miss": bool(m.group(1)), "kind": m.group(2), "ms": int(m.group(3)),
-            "L": int(m.group(4)), "R": int(m.group(5))}
+def actions_in(msgs):
+    """Gestures the board acted on, from its log lines, in order."""
+    acts = []
+    for text in msgs:
+        for needle, gesture in ACTIONS:
+            if text.startswith(needle):
+                acts.append(gesture)
+                break
+    return acts
 
 
-def score(expected, eps):
-    actions = [e["kind"] for e in eps if not e["miss"] and e["kind"] != "blink"]
-    misses = [e for e in eps if e["miss"]]
+def score(expected, acts):
     if expected == "blink":
-        ok = not actions
-        got = actions[0] if actions else ("blink" if eps else "ignored")
-    else:
-        ok = bool(actions) and actions[0] == expected
-        if actions:
-            got = ", then ".join(actions)
-        elif misses:
-            got = "missed: " + "; ".join(f"{e['kind']} ({e['ms']} ms)" for e in misses)
-        elif eps:
-            got = "only a blink"
-        else:
-            got = "nothing crossed the closed line"
+        return not acts, (acts[0] if acts else "ignored")
+    ok = bool(acts) and acts[0] == expected
+    got = ", then ".join(acts) if acts else "nothing detected"
     return ok, got
 
 
@@ -317,13 +307,14 @@ def trials(b):
     heading("3. Gesture trials")
     n = sum(c for _, _, c in TRIALS)
     out(f"{n} prompts in random order, about two minutes. Each prompt gives you 3 s.")
-    out("The board is paused, so nothing clicks; it still reports what it saw.")
+    out("The board is ARMED, so winks make real clicks. Turn the laptop's Bluetooth")
+    out("off first (the board still logs every click), or park the cursor on empty desktop.")
     out("Keep your head still and eyes open between prompts. q stops early.")
     out("SPACE to start, k to skip.")
     if b.key(" k") == "k":
         return []
-    if not b.set_gate("paused"):
-        out("Could not pause the board; trials skipped.")
+    if not b.set_gate("armed"):
+        out("Could not arm the board; trials skipped.")
         return []
     seq = [(e, t) for e, t, c in TRIALS for _ in range(c)]
     random.shuffle(seq)
@@ -342,18 +333,23 @@ def trials(b):
                 b.wait(1.7)
             else:
                 b.wait(3.0)
-            eps = [p for p in (parse_eye(m) for _, m in b.msgs[m0:]) if p]
+            acts = actions_in(m for _, m in b.msgs[m0:])
             rows = [v for t, v in b.rows if t >= t_go]
             pk_l = max((v[COL_CLOSE_L] for v in rows), default=0)
             pk_r = max((v[COL_CLOSE_R] for v in rows), default=0)
-            ok, got = score(exp, eps)
-            results.append({"exp": exp, "ok": ok, "got": got, "eps": eps, "L": pk_l, "R": pk_r})
+            ok, got = score(exp, acts)
+            results.append({"exp": exp, "ok": ok, "got": got, "L": pk_l, "R": pk_r})
             b.log.write(f"{b.now():.3f}\tRESULT\t{i}\t{exp}\t{'ok' if ok else 'FAIL'}\t{got}\tpeakL={pk_l}\tpeakR={pk_r}\n")
-            out(f"      {'ok  ' if ok else 'FAIL'} {got}   (closed: L {pk_l}%  R {pk_r}%, closed line 60%)")
+            out(f"      {'ok  ' if ok else 'FAIL'} {got}")
     except Quit:
         out("\nStopped early.")
     finally:
         b.echo = True
+        drags = [m for _, m in b.msgs if m.startswith("drag ")]
+        if drags and drags[-1] == "drag held":
+            b.send(b"p")
+            b.wait(0.3)
+            b.send(b"p")              # pause and re-arm releases a held drag
     summary(results)
     return results
 
@@ -375,23 +371,12 @@ def summary(results):
         for why, c in sorted(reasons.items(), key=lambda x: -x[1]):
             out(f"    {c} x {why}")
     hints = []
-    for exp, eye, other in (("wink L", "L", "R"), ("wink R", "R", "L")):
-        rs = [r for r in results if r["exp"] == exp]
-        if not rs:
-            continue
-        own = statistics.median(r[eye] for r in rs)
-        opp = statistics.median(r[other] for r in rs)
-        out(f"\n  {exp}: winking eye reaches {own:.0f}% closed, the open eye {opp:.0f}% (median)")
-        if own < 75:
-            hints.append(f"{exp}: the winking eye only reaches {own:.0f}%. Aim that sensor closer to the lid and recalibrate.")
-        if opp > 45:
-            hints.append(f"{exp}: the other eye squints to {opp:.0f}% while you wink, close to the 60% line.")
-    if any("wink too short" in r["got"] for r in results):
-        hints.append("Some winks were shorter than 180 ms. Hold each wink a little longer.")
-    if any("not together" in r["got"] for r in results):
-        hints.append("Some both-eye closes were more than 80 ms apart, so no drag fired.")
     if any(r["exp"] == "blink" and not r["ok"] for r in results):
-        hints.append("A natural blink fired a gesture. That's the worst failure; tell Claude which.")
+        hints.append("A natural blink fired a gesture: the worst failure for the demo.")
+    if any(r["exp"] == "both held" and r["got"].startswith("wink") for r in results):
+        hints.append("Both-eye holds started as a wink: the eyes closed too far apart.")
+    if any(r["got"] == "nothing detected" for r in results):
+        hints.append("Some gestures weren't seen at all: check the live readout swing for that eye.")
     if hints:
         out("\n  Hints:")
         for h in hints:
