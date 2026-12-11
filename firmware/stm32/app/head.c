@@ -9,9 +9,74 @@
 static const int   map_idx[3]  = { AXIS_FWD_IDX,  AXIS_LEFT_IDX,  AXIS_UP_IDX  };
 static const float map_sign[3] = { AXIS_FWD_SIGN, AXIS_LEFT_SIGN, AXIS_UP_SIGN };
 
+/* Sensor -> head rotation. Rows are the head's forward, left and up axes in
+ * sensor coordinates. Starts from the config.h guess, then is rebuilt from
+ * measured gravity and the learned left axis (see reframe), so the IMU can
+ * be glued on at any angle. */
+static float R[3][3];
+
+static float dot3(const float *a,const float *b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+
+static void to_raw(const float m[3], float r[3])
+{
+    for (int j = 0; j < 3; j++)
+        r[j] = R[0][j] * m[0] + R[1][j] * m[1] + R[2][j] * m[2];
+}
+
+static void to_head(const float r[3], float m[3])
+{
+    for (int i = 0; i < 3; i++)
+        m[i] = dot3(R[i], r);
+}
+
+/* Rebuild the head frame: up from gravity (up_head, in the current head
+ * frame), left from h->left with its up component removed, forward = left x up.
+ * Head-frame state is carried across. Returns 0 and keeps the old frame if
+ * gravity or the left axis is unusable. */
+static int reframe(head_t *h, const float up_head[3])
+{
+    float g[3], lf[3], u[3], l[3], f[3], bias[3], up[3], gm[3];
+    to_raw(up_head, g);
+    to_raw(h->left, lf);
+    float n = sqrtf(dot3(g, g));
+    if (n < 0.5f)
+        return 0;
+    for (int i = 0; i < 3; i++)
+        u[i] = g[i] / n;
+    float d = dot3(lf, u);
+    for (int i = 0; i < 3; i++)
+        l[i] = lf[i] - d * u[i];
+    n = sqrtf(dot3(l, l));
+    if (n < 0.3f)
+        return 0;
+    for (int i = 0; i < 3; i++)
+        l[i] /= n;
+    f[0] = l[1] * u[2] - l[2] * u[1];
+    f[1] = l[2] * u[0] - l[0] * u[2];
+    f[2] = l[0] * u[1] - l[1] * u[0];
+
+    to_raw(h->gyro_bias, bias);
+    to_raw(h->up, up);
+    to_raw(h->gm, gm);
+    for (int j = 0; j < 3; j++) {
+        R[0][j] = f[j];
+        R[1][j] = l[j];
+        R[2][j] = u[j];
+    }
+    to_head(bias, h->gyro_bias);
+    to_head(up, h->up);
+    to_head(gm, h->gm);
+    to_head(lf, h->left);
+    h->init = 0;                    /* re-seed pitch and roll in the new frame */
+    return 1;
+}
+
 void head_init(head_t *h)
 {
     memset(h, 0, sizeof(*h));
+    memset(R, 0, sizeof R);
+    for (int r = 0; r < 3; r++)
+        R[r][map_idx[r]] = map_sign[r];
     h->gain=1.0f;
     h->left[0]=PTR_LEFT_X;
     h->left[1]=PTR_LEFT_Y;
@@ -36,10 +101,8 @@ int head_axis_mapping_ok(void)
 
 void head_map(const imu_sample_t *s, float acc[3], float gyr[3])
 {
-    for (int i = 0; i < 3; i++) {
-        acc[i] = map_sign[i] * s->acc[map_idx[i]];
-        gyr[i] = map_sign[i] * s->gyr[map_idx[i]];
-    }
+    to_head(s->acc, acc);
+    to_head(s->gyr, gyr);
 }
 
 float head_accel_pitch(const float a[3]) { return atan2f(-a[0], a[2]) * RAD2DEG; }
@@ -59,10 +122,26 @@ void head_set_neutral(head_t *h, float pitch_deg, float roll_deg, const float bi
     head_clear_motion(h);
 }
 
+void head_set_frame_neutral(head_t *h, const float acc[3], const float bias[3])
+{
+    float g[3], b[3], a2[3], b2[3];
+    to_raw(acc, g);
+    to_raw(bias, b);
+    reframe(h, acc);
+    to_head(g, a2);                 /* about (0, 0, 1) when reframe worked */
+    to_head(b, b2);
+    head_set_neutral(h, head_accel_pitch(a2), head_accel_roll(a2), b2);
+}
+
 void head_recenter(head_t *h)
 {
-    h->neutral_pitch=h->pitch;
-    h->neutral_roll=h->roll;
+    if (reframe(h, h->up)) {        /* look straight ahead: that's the new up */
+        h->neutral_pitch = h->neutral_roll = 0.0f;
+        h->pitch = h->roll = 0.0f;
+    } else {
+        h->neutral_pitch=h->pitch;
+        h->neutral_roll=h->roll;
+    }
     head_clear_motion(h);
 }
 void head_clear_motion(head_t *h)
@@ -70,7 +149,6 @@ void head_clear_motion(head_t *h)
     h->acc_x = h->acc_y = h->acc_wheel = h->acc_pan = 0.0f;
 }
 
-static float dot3(const float *a,const float *b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
 void head_learn_start(head_t *h,uint32_t now)
 {
     h->lrn=1;
@@ -210,6 +288,7 @@ head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t no
     }
 
     head_event_t pe=ptr_update(h,gyr,dt,now);
+    if(pe==HEAD_EV_AXIS_OK)head_recenter(h);   /* new left axis: rebuild the tilt frame */
     if(pe!=HEAD_EV_NONE)return pe;
     int new_nod=swing_update(&h->nod,h->ptr?h->pr:h->rate[1],now);
     int new_shake=swing_update(&h->shake,h->ptr?h->yr:h->rate[2],now);

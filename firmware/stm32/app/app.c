@@ -149,7 +149,7 @@ static void finish_calibration(app_t *a)
             acc[i]  = o->sum_acc[i] / (float)o->n_imu;
             bias[i] = o->sum_gyr[i] / (float)o->n_imu;
         }
-        head_set_neutral(&a->head, head_accel_pitch(acc), head_accel_roll(acc), bias);
+        head_set_frame_neutral(&a->head, acc, bias);
     }
 
     eye_reset_episode(&a->eye);
@@ -214,7 +214,7 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
                 am[i] = a->cal_open.sum_acc[i] / AUTO_NEUTRAL_SAMPLES;
                 gm[i] = a->cal_open.sum_gyr[i] / AUTO_NEUTRAL_SAMPLES;
             }
-            head_set_neutral(&a->head, head_accel_pitch(am), head_accel_roll(am), gm);
+            head_set_frame_neutral(&a->head, am, gm);
             say(a, "boot neutral pose set (hold button to calibrate)");
         }
         return;

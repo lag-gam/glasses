@@ -68,6 +68,10 @@ void head_map(const imu_sample_t *s, float acc[3], float gyr[3]);
 /* Feed one IMU sample. dt in seconds. Returns a gesture event if one completed. */
 head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t now_ms);
 
+/* Set the neutral pose from a still head: acc and gyro bias are means in the
+ * current head frame. Also rebuilds the head frame so gravity is "up". */
+void head_set_frame_neutral(head_t *h, const float acc[3], const float bias[3]);
+
 /* Tilt relative to neutral, deg. */
 float head_rel_pitch(const head_t *h);
 float head_rel_roll(const head_t *h);
