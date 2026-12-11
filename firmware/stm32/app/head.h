@@ -54,7 +54,8 @@ typedef struct {
     float    up[3],left[3],gm[3],lv[3];
     float    yr,pr;
     uint8_t  still,lrn,ptr;
-    uint8_t  vflip;                         /* y key: left is negated, cursor up/down inverted */
+    uint8_t  vflip;
+    uint8_t  recenter_when_still;           /* set after learning the axis */                         /* y key: left is negated, cursor up/down inverted */
     uint32_t lrn_ms;
 } head_t;
 

@@ -1,6 +1,8 @@
-/* Head tracking with the IMU mounted the way it is on the glasses: on its
- * side, gravity along sensor -Y, not the +Z that config.h's axis map assumes.
- * Uses config.h's PTR_LEFT (learned on the real glasses) for the left axis. */
+/* Head tracking with the IMU mounted the way it is on the glasses, from a
+ * recording while wearing them (Dec 10): gravity at rest along sensor
+ * (0.27, -0.37, 0.89), and nodding turns the head about sensor
+ * (-0.95, 0.06, 0.31) chin down / (0.96, 0.17, -0.22) chin up.
+ * The firmware only gets config.h's PTR_LEFT; these are the true axes. */
 #include "head.h"
 #include "config.h"
 
@@ -16,8 +18,8 @@ static void norm(float v[3]) { float n = sqrtf(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); f
 
 static void axes(void)
 {
-    float g[3] = { -0.14f, -1.00f, -0.29f };   /* measured at rest, glasses on */
-    float l[3] = { PTR_LEFT_X, PTR_LEFT_Y, PTR_LEFT_Z };
+    float g[3] = { 0.24f, -0.33f, 0.80f };     /* measured at rest, glasses on */
+    float l[3] = { -0.955f, -0.055f, 0.265f }; /* measured nod axis */
     norm(g);
     float d = l[0]*g[0] + l[1]*g[1] + l[2]*g[2];
     for (int i = 0; i < 3; i++) { U[i] = g[i]; L[i] = l[i] - d * g[i]; }
@@ -157,6 +159,36 @@ int main(void)
             }
         }
         CHECK(nods >= 1 && shakes == 0, "double nod: %d shakes, %d double nods", shakes, nods);
+    }
+
+    /* n: learning the axis while nodding DOWN first must not turn up/down
+     * around, and the recenter waits until the head is still. */
+    {
+        head_init(&h);
+        neutral(&h, 0, 0);
+        hold(&h, 0, 0, 3, &now);
+        head_learn_start(&h, now);
+        int ok = 0;
+        float p = 0;
+        for (int i = 0; i < 30; i++) {          /* chin down at 60 dps for 0.6 s */
+            float r[3] = { 0, 60, 0 };
+            p += 60 * 0.02f;
+            imu_sample_t s2 = pose(p, 0, r);
+            ok |= head_update(&h, &s2, 0.02f, now += 20) == HEAD_EV_AXIS_OK;
+        }
+        for (int i = 0; i < 30; i++) {          /* and back up */
+            float r[3] = { 0, -60, 0 };
+            p -= 60 * 0.02f;
+            imu_sample_t s2 = pose(p, 0, r);
+            head_update(&h, &s2, 0.02f, now += 20);
+        }
+        CHECK(ok, "axis not learned from a nod");
+        CHECK(h.recenter_when_still, "recentered mid-nod");
+        hold(&h, 0, 0, 3, &now);
+        CHECK(!h.recenter_when_still, "never recentered after the nod");
+        hold(&h, 12, 0, 5, &now);
+        CHECK(fabsf(head_rel_pitch(&h) - 12) < 1.5f && fabsf(head_rel_roll(&h)) < 1.5f,
+              "after learning: chin down 12 gave pitch %.1f roll %.1f", head_rel_pitch(&h), head_rel_roll(&h));
     }
 
     printf(failures ? "%d FAILED\n" : "mount: ALL PASSED\n", failures);

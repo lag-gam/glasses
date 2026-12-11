@@ -206,8 +206,11 @@ static head_event_t ptr_update(head_t *h,const float *g,float dt,uint32_t now)
             h->lrn=0;
             ev=HEAD_EV_AXIS_FAIL;
             if(n>3.0f){
-                for(int i=0;i<3;i++)h->left[i]=-h->lv[i]/n;
-                h->vflip=0;
+                /* The nod gives the axis; keep the direction of the old one,
+                 * so nodding down first doesn't turn up/down around. */
+                float s=-1.0f/n;
+                if(dot3(h->lv,h->left)*s<0.0f)s=-s;
+                for(int i=0;i<3;i++)h->left[i]=h->lv[i]*s;
                 ev=HEAD_EV_AXIS_OK;
             }
         }
@@ -302,7 +305,12 @@ head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t no
     }
 
     head_event_t pe=ptr_update(h,gyr,dt,now);
-    if(pe==HEAD_EV_AXIS_OK)head_recenter(h);   /* new left axis: rebuild the tilt frame */
+    if(pe==HEAD_EV_AXIS_OK)h->recenter_when_still=1;   /* rebuild the tilt frame once the head settles */
+    if(h->recenter_when_still&&h->still>=AXIS_SETTLE_SAMPLES){
+        h->recenter_when_still=0;
+        for(int i=0;i<3;i++)h->up[i]=h->acc_head[i];   /* the smoothed up still lags the nod */
+        head_recenter(h);
+    }
     if(pe!=HEAD_EV_NONE)return pe;
     int new_nod=swing_update(&h->nod,h->ptr?h->pr:h->rate[1],now);
     int new_shake=swing_update(&h->shake,h->ptr?h->yr:h->rate[2],now);

@@ -111,7 +111,7 @@ void app_learn_axis(app_t *a,uint32_t now)
     if(a->gate!=GATE_ARMED)return;
     head_learn_start(&a->head,now);
     a->io->beep(TONE_CAL_STEP,120);
-    say(a,"axis: look up once, now");
+    say(a,"axis: nod once, then look straight and hold still");
 }
 void app_start_calibration(app_t *a, uint32_t now)
 {
