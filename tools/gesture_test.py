@@ -37,13 +37,22 @@ PINNED_LOW, PINNED_HIGH = 300, 3900       # match EYE_PINNED_* in config.h
 GOOD_SWING = 40     # firmware needs 30 (EYE_MIN_SPAN_COUNTS) and 6x noise; 40 leaves margin
 # Board log lines -> the gesture that produced them.
 ACTIONS = [("drag released (wink)", "wink L"), ("left click", "wink L"), ("right click", "wink R"),
-           ("drag held", "both held"), ("drag released", "both held")]
+           ("drag held", "both held"), ("drag released", "both held"),
+           ("eye closure ignored: head was moving", "ignored (head moving)")]
 
-TRIALS = [
-    ("wink L", "wink your LEFT eye, about half a second", 8),
-    ("wink R", "wink your RIGHT eye, about half a second", 8),
-    ("blink", "blink normally, once", 5),
-    ("both held", "close BOTH eyes together, open at the beep", 5),
+# (expected gesture, prompt, count, seconds to watch)
+WINK_TRIALS = [
+    ("wink L", "wink your LEFT eye, about half a second", 8, 3.0),
+    ("wink R", "wink your RIGHT eye, about half a second", 8, 3.0),
+    ("blink", "blink normally, once", 5, 3.0),
+    ("both held", "close BOTH eyes together, open at the beep", 5, 3.0),
+]
+# Timed clicks work with one sensor: how long the eyes stay shut picks the action.
+TIMED_TRIALS = [
+    ("wink L", "close your eyes, open after the 1st beep (left click)", 8, 3.0),
+    ("wink R", "close your eyes, open after the 2nd beep (right click)", 6, 3.5),
+    ("blink", "blink normally, once", 5, 3.0),
+    ("both held", "close your eyes, open after the 3rd beep (drag)", 5, 4.0),
 ]
 
 
@@ -161,6 +170,8 @@ def aim_label(v):
 
 def aim(b):
     """Live readout until SPACE or k. Each sensor should be in range and swing when you blink."""
+    b.set_gate("paused")      # moving the sensors by hand must not click
+    out("The board is paused while you aim.")
     out("Live readings from the last 2 s. Blink slowly a few times while you adjust.")
     out(f"Good: 'in range' (not near 0 or 4095) and a blink swing of {GOOD_SWING}+.")
     out("(Calibration itself needs 30+ counts and 6x the sensor's noise.)")
@@ -169,6 +180,8 @@ def aim(b):
         k = b.pump(0.1)
         if k in (" ", "k"):
             out()
+            if k == "k":
+                b.set_gate("armed")
             return k
         recent = [v for t, v in b.rows if t >= b.now() - 2.0]
         if not recent:
@@ -297,15 +310,38 @@ def actions_in(msgs):
 
 def score(expected, acts):
     if expected == "blink":
+        acts = [a for a in acts if not a.startswith("ignored")]
         return not acts, (acts[0] if acts else "ignored")
     ok = bool(acts) and acts[0] == expected
     got = ", then ".join(acts) if acts else "nothing detected"
     return ok, got
 
 
+def set_click_style(b, timed):
+    """Toggle the board's k setting until it reports the style we want."""
+    want = "timed clicks" if timed else "wink clicks"
+    for _ in range(2):
+        start = len(b.msgs)
+        b.send(b"k")
+        got = b.msg_since(start, ["timed clicks", "wink clicks"], 2)
+        if got == want:
+            return True
+    return False
+
+
 def trials(b):
     heading("3. Gesture trials")
-    n = sum(c for _, _, c in TRIALS)
+    out("Click style: w = winks (needs BOTH sensors working), t = timed (one sensor is enough).")
+    timed = b.key("wtk")
+    if timed == "k":
+        return []
+    timed = timed == "t"
+    if not set_click_style(b, timed):
+        out("Could not switch the click style; trials skipped.")
+        return []
+    plan = TIMED_TRIALS if timed else WINK_TRIALS
+    out(f"Board set to {'timed' if timed else 'wink'} clicks.")
+    n = sum(c for _, _, c, _ in plan)
     out(f"{n} prompts in random order, about two minutes. Each prompt gives you 3 s.")
     out("The board is ARMED, so winks make real clicks. Turn the laptop's Bluetooth")
     out("off first (the board still logs every click), or park the cursor on empty desktop.")
@@ -316,23 +352,23 @@ def trials(b):
     if not b.set_gate("armed"):
         out("Could not arm the board; trials skipped.")
         return []
-    seq = [(e, t) for e, t, c in TRIALS for _ in range(c)]
+    seq = [(e, t, w) for e, t, c, w in plan for _ in range(c)]
     random.shuffle(seq)
     b.echo = False
     results = []
     try:
-        for i, (exp, text) in enumerate(seq, 1):
+        for i, (exp, text, watch) in enumerate(seq, 1):
             out(f"\n[{i}/{n}] get ready: {text}")
             b.wait(1.5)
             out(f"      >>> {text.upper()} NOW\a")
             t_go, m0 = b.now(), len(b.msgs)
             b.log.write(f"{t_go:.3f}\tTRIAL\t{i}\t{exp}\n")
-            if exp == "both held":
+            if exp == "both held" and not timed:
                 b.wait(1.3)
                 out("      open\a")
                 b.wait(1.7)
             else:
-                b.wait(3.0)
+                b.wait(watch)
             acts = actions_in(m for _, m in b.msgs[m0:])
             rows = [v for t, v in b.rows if t >= t_go]
             pk_l = max((v[COL_CLOSE_L] for v in rows), default=0)
@@ -350,15 +386,15 @@ def trials(b):
             b.send(b"p")
             b.wait(0.3)
             b.send(b"p")              # pause and re-arm releases a held drag
-    summary(results)
+    summary(results, plan)
     return results
 
 
-def summary(results):
+def summary(results, plan):
     if not results:
         return
     heading("Scorecard")
-    for exp, _, _ in TRIALS:
+    for exp, _, _, _ in plan:
         rs = [r for r in results if r["exp"] == exp]
         if rs:
             out(f"  {exp:<10} {sum(r['ok'] for r in rs):>2} / {len(rs)} correct")
