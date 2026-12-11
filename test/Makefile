@@ -1,6 +1,6 @@
 APP    = ../firmware/stm32/app
 SHARED = ../shared
-CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 -g -I$(APP) -I$(SHARED) -DPTR_LEFT_X=0.0f -DPTR_LEFT_Y=1.0f -DPTR_LEFT_Z=0.0f
+CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 -g -I$(APP) -I$(SHARED) -DPTR_LEFT_X=0.0f -DPTR_LEFT_Y=1.0f -DPTR_LEFT_Z=0.0f -DPTR_MODE=0
 
 SRC = test_app.c $(APP)/app.c $(APP)/eye.c $(APP)/head.c $(SHARED)/proto.c
 

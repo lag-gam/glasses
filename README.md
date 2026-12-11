@@ -10,11 +10,11 @@ Defaults live in `firmware/stm32/app/config.h`.
 
 | Gesture | What happens |
 |---|---|
-| Tilt | Cursor, relative to the calibrated neutral pose. Still inside 4°. Up to 1400 px/s at 25°. |
+| Turn or nod the head | Cursor, like aiming a pointer: it follows head rotation and stops when the head stops (pointer mode, the default; see `t` below). |
 | One eye closed 180 ms, the other open | Left or right click. The click is sent while the eye is still closed. |
 | Both eyes close within 80 ms | Blink. Never a click. Blinks under 250 ms are logged; longer ones up to 600 ms do nothing. |
 | Both eyes closed together for 600 ms | Toggle left-button drag. A left wink also ends a drag. |
-| Double nod | Toggle scroll mode. Tilt then drives the wheel and horizontal pan. |
+| Double nod | Toggle scroll mode. Head movement then drives the wheel and horizontal pan. |
 | Head shake, or a short press of B1 | Pause or resume. |
 | Hold B1 for 1.2 s, or type `c` | Calibrate. 2 s eyes open looking ahead, then 2 s eyes closed. |
 
@@ -24,12 +24,12 @@ Eye closures are detected as a pulse away from each eye's resting level, in eith
 
 ## Optional controls
 
-These are off at power-up and are switched from the console.
+These are switched from the console. All but pointer mode are off at power-up.
 
 | Key | Control |
 |---|---|
 | `k` | Timed clicks in place of winks, for when one eye sensor is weak. Either sensor seeing a closure counts. Closed 350 to 900 ms is a left click, 900 ms to 1.8 s is a right click, both sent when the eyes open, and 1.8 s toggles drag. A beep at 350 ms and a lower one at 900 ms mark the steps. |
-| `t` | Pointer mode in place of tilt. The cursor follows head rotation from the gyro and stops when the head stops, at 6 to 40 px per degree. Left and right are measured around gravity. Up and down use the axis in `PTR_LEFT_X/Y/Z`; type `n`, nod once and hold still to learn it (its direction is kept), or `y` to flip up/down. Gyro bias is re-estimated whenever the IMU is still for a second. |
+| `t` | Pointer mode (on at power-up) or tilt mode. Tilt mode moves the cursor by tilting the head away from the calibrated neutral pose: still inside 4°, up to 1400 px/s at 25°, with an ear toward the shoulder for left and right. In pointer mode the cursor follows head rotation from the gyro and stops when the head stops, at 6 to 40 px per degree. Left and right are measured around gravity. Up and down use the axis in `PTR_LEFT_X/Y/Z`; type `n`, nod once and hold still to learn it (its direction is kept), or `y` to flip up/down. Gyro bias is re-estimated whenever the IMU is still for a second. |
 | `o` | Double blink for a double click and triple blink to recenter the neutral pose. With timed clicks on, eyes closed 3.2 s also pauses or resumes. |
 
 ## Layout

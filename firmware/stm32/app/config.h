@@ -44,7 +44,9 @@
 #define CURSOR_HOLD_AFTER_GESTURE_MS 300   /* freeze cursor while nodding/shaking */
 #define CURSOR_HOLD_DURING_WINK      1     /* freeze cursor while an eye is closed */
 
-#define PTR_MODE 0
+#ifndef PTR_MODE
+#define PTR_MODE 1          /* 1: turn / nod the head to point (gyro); 0: tilt (t toggles) */
+#endif
 #define PTR_DEAD_DPS 1.5f
 #define PTR_GAIN_MIN 6.0f
 #define PTR_GAIN_MAX 40.0f
