@@ -18,6 +18,7 @@
 #define TONE_CAL_CLOSE  1000
 #define TONE_CAL_OK     2800
 #define TONE_CAL_FAIL    400
+#define TONE_CENTER 2200
 
 static void say(app_t *a, const char *m)
 {
@@ -48,6 +49,8 @@ static void release_all(app_t *a)
     a->dragging = 0;
     a->left_release_ms = 0;
     a->right_release_ms = 0;
+    a->reclick_ms=0;
+    a->lhold=a->ldrag=0;
     send_buttons(a, 0);
     head_clear_motion(&a->head);
 }
@@ -61,6 +64,8 @@ void app_init(app_t *a, const app_io_t *io)
     eye_init(&a->eye);
     head_init(&a->head);
     a->gate = GATE_ARMED;
+    a->opt=0;
+    a->ptr=PTR_MODE;
     cal_clear(&a->cal_open);
 }
 
@@ -95,6 +100,20 @@ void app_toggle_pause(app_t *a, uint32_t now)
     }
 }
 
+void app_recenter(app_t *a)
+{
+    if(a->gate!=GATE_ARMED)return;
+    head_recenter(&a->head);
+    a->io->beep(TONE_CENTER,60);
+    say(a,"recentered");
+}
+void app_learn_axis(app_t *a,uint32_t now)
+{
+    if(a->gate!=GATE_ARMED)return;
+    head_learn_start(&a->head,now);
+    a->io->beep(TONE_CAL_STEP,120);
+    say(a,"axis: look up once, now");
+}
 void app_start_calibration(app_t *a, uint32_t now)
 {
     release_all(a);
@@ -137,6 +156,7 @@ static void finish_calibration(app_t *a)
     eye_reset_episode(&a->eye);
     a->gate = GATE_ARMED;
     if (ok) {
+        a->rdy=1;
         a->calibrated = 1;
         a->io->beep(TONE_CAL_OK, 250);
         say(a, "cal: done");
@@ -178,6 +198,7 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     a->last_imu_ms = now;
 
     head_event_t ev = head_update(&a->head, s, dt, now);
+    for(int i=0;i<3;i++)if(a->head.rate[i]>CLICK_STILL_DPS||a->head.rate[i]<-CLICK_STILL_DPS)a->move_ms=now;
 
     /* Boot: take the first half second as neutral until the user calibrates. */
     if (!a->calibrated && a->cal_open.n_imu < AUTO_NEUTRAL_SAMPLES && a->gate != GATE_CALIBRATING) {
@@ -212,6 +233,11 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         return;
     }
 
+    if(ev==HEAD_EV_AXIS_OK||ev==HEAD_EV_AXIS_FAIL){
+        a->io->beep(ev==HEAD_EV_AXIS_OK?TONE_CAL_OK:TONE_CAL_FAIL,200);
+        say(a,ev==HEAD_EV_AXIS_OK?"axis: up/down learned":"axis: no movement seen, kept old axis");
+        return;
+    }
     if (ev == HEAD_EV_SHAKE) {
         app_toggle_pause(a, now);
         return;
@@ -229,15 +255,22 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     }
 
     int8_t dx, dy, wheel, pan;
-    int hold = head_gesture_busy(&a->head, now);
+    int hold = a->ptr?a->head.lrn!=0:head_gesture_busy(&a->head, now);
 #if CURSOR_HOLD_DURING_WINK
-    hold = hold || eye_any_closed(&a->eye);
+    int drag=a->lhold&&!a->eye.ch[EYE_R].closed&&after(now,a->lpress_ms+WINK_DRAG_MS);
+    if(drag&&!a->ldrag){
+        a->ldrag=1;
+        a->io->beep(TONE_DRAG_ON,30);
+        say(a,"wink drag");
+    }
+    hold = hold || (eye_any_closed(&a->eye)&&!drag);
 #endif
     if (hold) {
         head_clear_motion(&a->head);
         return;
     }
-    head_motion(&a->head, dt, a->scroll_mode, &dx, &dy, &wheel, &pan);
+    if(a->ptr)head_point(&a->head,dt,a->scroll_mode,&dx,&dy,&wheel,&pan);
+    else head_motion(&a->head, dt, a->scroll_mode, &dx, &dy, &wheel, &pan);
     if (dx || dy || wheel || pan)
         a->io->send_mouse(a->buttons, dx, dy, wheel, pan);
 }
@@ -258,8 +291,33 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
     }
 
     eye_event_t ev = eye_process(&a->eye, left, right, now);
+    if(!a->rdy&&eye_ready(&a->eye)){
+        a->rdy=1;
+        a->io->beep(TONE_CAL_OK,120);
+        say(a,"eyes learned from blinks");
+    }
+    if(a->lhold&&!a->eye.ch[EYE_L].closed&&after(now,a->lpress_ms+CLICK_PRESS_MS)){
+        a->lhold=a->ldrag=0;
+        if(!a->dragging)send_buttons(a,(uint8_t)(a->buttons&~MOUSE_BTN_LEFT));
+    }
+    if(ev==EYE_EV_BOTH_LONG){
+        if(a->opt){
+            app_toggle_pause(a,now);
+            eye_mute(&a->eye);
+        }
+        return;
+    }
     if (a->gate != GATE_ARMED || ev == EYE_EV_NONE || ev == EYE_EV_BLINK)
         return;
+    if(ev==EYE_EV_ARM_LEFT||ev==EYE_EV_ARM_RIGHT){
+        a->io->beep(ev==EYE_EV_ARM_LEFT?TONE_CLICK:TONE_RCLICK,ev==EYE_EV_ARM_LEFT?25:60);
+        return;
+    }
+    if((ev==EYE_EV_WINK_LEFT||ev==EYE_EV_WINK_RIGHT||ev==EYE_EV_BOTH_HOLD)&&a->move_ms&&after(a->move_ms+CLICK_STILL_MS,a->eye.ep_start_ms)){
+        say(a,"eye closure ignored: head was moving");
+        if(ev==EYE_EV_BOTH_HOLD)eye_mute(&a->eye);
+        return;
+    }
 
     switch (ev) {
     case EYE_EV_WINK_LEFT:
@@ -270,14 +328,13 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
             break;
         }
         send_buttons(a, a->buttons | MOUSE_BTN_LEFT);
-        a->left_release_ms = now + CLICK_PRESS_MS;
-        a->io->beep(TONE_CLICK, 40);
+        a->lhold=1;
+        a->lpress_ms=now;
         say(a, "left click");
         break;
     case EYE_EV_WINK_RIGHT:
         send_buttons(a, a->buttons | MOUSE_BTN_RIGHT);
         a->right_release_ms = now + CLICK_PRESS_MS;
-        a->io->beep(TONE_RCLICK, 40);
         say(a, "right click");
         break;
     case EYE_EV_BOTH_HOLD:
@@ -292,6 +349,17 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
             a->io->beep(TONE_DRAG_ON, 120);
             say(a, "drag held");
         }
+        break;
+    case EYE_EV_BLINK2:
+        if(!a->opt||a->dragging)break;
+        send_buttons(a,a->buttons|MOUSE_BTN_LEFT);
+        a->left_release_ms=now+CLICK_PRESS_MS;
+        a->reclick_ms=now+CLICK_PRESS_MS+DBL_CLICK_GAP_MS;
+        a->io->beep(TONE_CLICK,80);
+        say(a,"double click");
+        break;
+    case EYE_EV_BLINK3:
+        if(a->opt)app_recenter(a);
         break;
     default:
         break;
@@ -313,6 +381,9 @@ static void update_led(app_t *a, uint32_t now)
         }
     } else if (a->gate == GATE_PAUSED) {
         r = LED_R_MAX;
+    } else if (!a->rdy) {
+        r=LED_R_MAX;
+        b=LED_B_MAX;
     } else if (a->scroll_mode) {
         g = LED_G_MAX;
         b = LED_B_MAX;
@@ -329,6 +400,13 @@ void app_tick(app_t *a, uint32_t now)
         a->left_release_ms = 0;
         if (!a->dragging)
             send_buttons(a, (uint8_t)(a->buttons & ~MOUSE_BTN_LEFT));
+    }
+    if(a->reclick_ms&&after(now,a->reclick_ms)){
+        a->reclick_ms=0;
+        if(!a->dragging){
+            send_buttons(a,a->buttons|MOUSE_BTN_LEFT);
+            a->left_release_ms=now+CLICK_PRESS_MS;
+        }
     }
     if (a->right_release_ms && after(now, a->right_release_ms)) {
         a->right_release_ms = 0;

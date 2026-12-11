@@ -10,15 +10,25 @@ Defaults live in `firmware/stm32/app/config.h`.
 
 | Gesture | What happens |
 |---|---|
-| Tilt | Cursor, relative to the calibrated neutral pose. Still inside 4°. Up to 1400 px/s at 25°. |
-| One eye closed 180 ms, the other open | Left or right click. The click is sent while the eye is still closed. |
-| Both eyes close within 80 ms | Blink. Never a click. Blinks under 250 ms are logged; longer ones up to 600 ms do nothing. |
-| Both eyes closed together for 600 ms | Toggle left-button drag. A left wink also ends a drag. |
+| Turn or nod the head | Cursor follows the rotation, like pointing with your nose. It stops when the head stops. Slow movement is fine (6 px per degree) and fast movement covers distance (up to 40 px per degree). |
+| Eyes closed about half a second (350 to 900 ms) | Left click, sent when the eyes open. A short beep at 350 ms says it is armed. |
+| Eyes closed about a second (900 ms to 1.8 s) | Right click, sent when the eyes open. A lower beep at 900 ms says it has switched to right. |
+| Eyes closed 1.8 s | Toggle left-button drag. A left click also ends a drag. |
+| Blink under 350 ms | Nothing. |
+| Two blinks, at most 250 ms apart (off by default) | Double left click. |
+| Three blinks (off by default) | Recenter the tilt-mode neutral pose. |
+| Eyes closed 3.2 s (off by default) | Pause, or resume if paused. |
 | Double nod | Toggle scroll mode. Tilt then drives the wheel and horizontal pan. |
 | Head shake, or a short press of B1 | Pause or resume. |
 | Hold B1 for 1.2 s, or type `c` | Calibrate. 2 s eyes open looking ahead, then 2 s eyes closed. |
 
-The cursor freezes while an eye is closed and for 300 ms after a fast head movement, so a click or a nod does not drag the pointer. The first 0.5 s of IMU data at boot becomes a temporary neutral pose. Eye clicks need a real calibration, and that calibration is kept in RAM only.
+The cursor freezes while the eyes are closed, so a click does not move the pointer. The first 0.5 s of IMU data at boot becomes a temporary neutral pose.
+
+The cursor uses the gyro, so the pose the head rests in does not matter and a still head never drifts. Left and right are measured around gravity, which works however the IMU is mounted. Up and down need one more axis: type `n` and look up once, and the firmware learns it from that movement. The axis used at power-up is `PTR_LEFT_X/Y/Z` in `config.h`, and `y` flips it if up and down are reversed. Gyro bias is re-estimated whenever the IMU is still for a second. Ear-to-shoulder tilt does nothing. The older tilt control (hold a tilt to keep the cursor moving, 4° dead zone, up to 1400 px/s at 25°) is still there behind `t`, and it is the one that needs the axis map in `config.h`.
+
+Blinks are detected as a pulse away from each eye's resting level, in either direction, so there is no calibration step in normal use. Each sensor is handled on its own. Its resting level is followed with a time constant of about 0.3 s and its noise is measured while the eye is open. A pulse starts when the signal leaves the resting level by four times the noise, and at least 6 counts, and ends when it falls back to half of its own peak. The last six pulse heights are kept, and the second largest is taken as that sensor's blink size, which follows the sensor when it shifts and ignores one outsized jolt. A pulse counts as a closure when it reaches 60% of that size within 150 ms. The LED is purple until one sensor has seen two pulses and a beep marks the moment. A closure that lasts over 4 s is treated as the sensor having moved, and the resting level is reset. The button calibration still works, and once it has run the blink size stays fixed until the next power-up.
+
+The last three rows are switched on with `o` on the console. "Eyes closed" means either sensor sees a closure, so a click does not depend on telling the eyes apart or on both sensors working. A closure is ignored if the head turned faster than 30°/s during it, because that is usually the frame shifting on the face.
 
 ## Layout
 
@@ -26,7 +36,7 @@ The cursor freezes while an eye is closed and for 300 ms after a fast head movem
 shared/proto.{h,c}                UART frames between the two boards
 firmware/stm32/app/               gesture logic (no hardware calls)
   config.h                        every threshold and timing
-  eye.c                           blink / wink / both-eyes-hold
+  eye.c                           blink pulses and timed closures
   head.c                          tilt, cursor, nod, shake
   app.c                           armed / paused / calibrating
 firmware/stm32/hw/                NUCLEO-L4R5ZI drivers and main loop
@@ -52,6 +62,7 @@ A frame is `0xA5`, type, length, payload, CRC-8/ATM. The STM32 sends mouse repor
 | State | Color |
 |---|---|
 | No ESP32 link | Blue, blinking |
+| Armed, eyes not learned yet | Purple |
 | Armed, cursor mode | Green |
 | Scroll mode | Cyan |
 | Paused | Red |
@@ -65,7 +76,7 @@ Blue overrides every other color, including calibration yellow. Pair first, then
 make -C test
 ```
 
-The tests cover blinks (including a staggered one), winks, twitches, drag, the speed curve, the dead zone, double nod and scroll direction, shake pause, button pause, calibration when the sensor rises on closure, a failed calibration, the link-timeout LED, and protocol framing with corrupted bytes. All 39 checks pass.
+The tests cover blinks, timed left and right clicks, the cue beeps, drag, the tilt speed curve and dead zone, double nod and scroll direction, shake pause, button pause, the multi-blink extras, button calibration, learning blink size from small and large signals, a single working sensor, drift, closures during head movement, the link-timeout LED, protocol framing, and pointer mode on a tilted, biased and re-mounted IMU. All 80 checks pass.
 
 ## Build the STM32 firmware
 
@@ -101,6 +112,12 @@ Plug CN1 into a laptop and open the ST-LINK serial port at 115200 8N1.
 | `p` | pause / resume |
 | `c` | calibrate |
 | `m` | toggle cursor / scroll mode |
+| `z` | recenter the neutral head pose (tilt mode) |
+| `t` | toggle pointer / tilt mode |
+| `n` | learn the up/down axis: press, then look up once |
+| `y` | flip up/down |
+| `e` | 200 Hz eye stream: `E,left,right` |
+| `o` | switch the multi-blink and long-close gestures on or off |
 | `b` | test beep |
 
 Angles in the CSV are tenths of a degree. `closeL` and `closeR` are percent closed: 0 is the calibrated open level and 100 is closed. The classifier calls an eye closed above 60 and open again below 40.
@@ -110,7 +127,7 @@ Angles in the CSV are tenths of a degree. `closeL` and `closeR` are percent clos
 1. Flash the STM32 with nothing attached. Expect a beep, the help text, and `MPU-6050 not responding`. The LED blinks blue.
 2. Add the MPU-6050 (SCL PB8, SDA PB9, INT PE7, 3V3). Reset and check `WHO_AM_I=0x68`. Press `r` and tilt.
 3. Set the axis mapping in `config.h`. With your head level, the accel axis near +16384 is UP. Look down: the axis that goes negative is FWD. Rebuild if the console warns that the mapping is not a proper rotation.
-4. Add the eye sensors. Watch `eyeL` and `eyeR` while blinking; a few hundred counts of change is enough. Then calibrate.
+4. Add the eye sensors. Watch `eyeL` and `eyeR` while blinking; a few hundred counts of change is enough. Blink twice and the LED leaves purple.
 5. Add the ESP32-C3 and pair it. The LED goes green.
 6. Add the LED (PE9 red, PE11 green, PE13 blue) and the piezo (PA4). Check each color and `b`.
 

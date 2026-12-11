@@ -19,6 +19,7 @@
 
 static app_t app;
 static uint8_t stream_raw;
+static uint8_t stream_eye;
 static mpu_raw_t last_raw;
 static uint32_t imu_errors;
 
@@ -52,20 +53,34 @@ static void print_help(void)
                   "  p  pause / resume\r\n"
                   "  c  calibrate (same as holding B1)\r\n"
                   "  m  toggle cursor / scroll mode\r\n"
+                  "  z  recenter the neutral head pose\r\n"
+                  "  t  toggle pointer (follow head rotation) / tilt mode\r\n"
+                  "  n  learn the up/down axis: press, then look up once\r\n"
+                  "  y  flip up/down\r\n"
+                  "  e  toggle eye stream (200 Hz: E,left,right)\r\n"
+                  "  o  toggle multi-blink / long-close gestures\r\n"
                   "  b  test beep\r\n");
 }
 
 static void print_status(void)
 {
-    console_printf("gate=%s mode=%s drag=%u linked=%u calibrated=%u\r\n",
+    console_printf("gate=%s mode=%s drag=%u linked=%u calibrated=%u opt=%u eyes=%u\r\n",
                    app_gate_name(app.gate), app.scroll_mode ? "scroll" : "cursor",
-                   app.dragging, app.linked, app.calibrated);
+                   app.dragging, app.linked, app.calibrated, app.opt, app.rdy);
     console_printf("pitch=%d roll=%d (0.1 deg, relative)  eyeL=%u eyeR=%u\r\n",
                    (int)(head_rel_pitch(&app.head) * 10), (int)(head_rel_roll(&app.head) * 10),
                    app.raw_eye[0], app.raw_eye[1]);
     console_printf("eyeL open=%d closed=%d  eyeR open=%d closed=%d\r\n",
                    (int)app.eye.ch[0].open_level, (int)app.eye.ch[0].closed_level,
                    (int)app.eye.ch[1].open_level, (int)app.eye.ch[1].closed_level);
+    for(int i=0;i<2;i++)
+        console_printf("eye%c lrn=%u thr=%d noise=%d span=%d pk=%d closed=%u\r\n",i?'R':'L',app.eye.ch[i].lrn,
+                       (int)app.eye.ch[i].thr,(int)(app.eye.ch[i].nz*10),(int)app.eye.ch[i].span,(int)app.eye.ch[i].pk,app.eye.ch[i].closed);
+    console_printf("ptr=%u yaw=%d pitch=%d (0.1 dps) left=%d,%d,%d up=%d,%d,%d (x100) bias=%d,%d,%d (0.01 dps)\r\n",
+                   app.ptr,(int)(app.head.yr*10),(int)(app.head.pr*10),
+                   (int)(app.head.left[0]*100),(int)(app.head.left[1]*100),(int)(app.head.left[2]*100),
+                   (int)(app.head.up[0]*100),(int)(app.head.up[1]*100),(int)(app.head.up[2]*100),
+                   (int)(app.head.gyro_bias[0]*100),(int)(app.head.gyro_bias[1]*100),(int)(app.head.gyro_bias[2]*100));
     console_printf("imu_err=%lu link_tx=%lu link_crc_err=%lu\r\n",
                    (unsigned long)imu_errors, (unsigned long)link_tx_count(),
                    (unsigned long)link_crc_errors());
@@ -86,6 +101,12 @@ static void handle_console(uint32_t now)
         case 'p': app_toggle_pause(&app, now); break;
         case 'c': app_start_calibration(&app, now); break;
         case 'm': app.scroll_mode ^= 1u; break;
+        case 'z': app_recenter(&app); break;
+        case 't': app.ptr^=1u; console_printf("%s mode\r\n",app.ptr?"pointer":"tilt"); break;
+        case 'n': app_learn_axis(&app,now); break;
+        case 'e': stream_eye^=1u; break;
+        case 'y': for(int i=0;i<3;i++)app.head.left[i]=-app.head.left[i]; console_write("up/down flipped\r\n"); break;
+        case 'o': app.opt^=1u; console_printf("optical extras %s\r\n",app.opt?"on":"off"); break;
         case 'b': buzzer_beep(3000, 150); break;
         default: break;
         }
@@ -175,6 +196,7 @@ int main(void)
             for (int i = 0; i < 10; i++) {
                 uint32_t t = now - (uint32_t)(9 - i) * (1000u / EYE_RATE_HZ);
                 app_on_eyes(&app, blk[2 * i], blk[2 * i + 1], t);
+                if(stream_eye)console_printf("E,%u,%u\r\n",blk[2*i],blk[2*i+1]);
             }
         }
 

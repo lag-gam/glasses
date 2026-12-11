@@ -39,6 +39,14 @@ typedef struct {
     uint8_t  buttons;            /* last buttons sent */
     uint32_t left_release_ms;    /* 0 = no pending click release */
     uint32_t right_release_ms;
+    uint32_t reclick_ms;
+    uint8_t  opt;
+    uint8_t  ptr;
+    uint8_t  rdy;
+    uint32_t move_ms;
+    uint8_t  lhold;
+    uint8_t  ldrag;
+    uint32_t lpress_ms;
 
     /* link to the ESP32 */
     uint8_t  linked;
@@ -71,6 +79,8 @@ void app_tick(app_t *a, uint32_t now_ms);                                     /*
 
 void app_toggle_pause(app_t *a, uint32_t now_ms);
 void app_start_calibration(app_t *a, uint32_t now_ms);
+void app_recenter(app_t *a);
+void app_learn_axis(app_t *a,uint32_t now_ms);
 
 const char *app_gate_name(gate_t g);
 

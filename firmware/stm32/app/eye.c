@@ -1,132 +1,147 @@
 #include "eye.h"
 #include "config.h"
-
 #include <math.h>
 #include <string.h>
-
-/* Placeholder levels until the user calibrates: assumes the output drops
- * when the lid closes, as seen on the bench. Calibrate before real use. */
-#define DEFAULT_OPEN    2600.0f
-#define DEFAULT_CLOSED  1400.0f
-
 void eye_init(eye_t *e)
 {
-    memset(e, 0, sizeof(*e));
-    for (int i = 0; i < 2; i++) {
-        e->ch[i].open_level = DEFAULT_OPEN;
-        e->ch[i].closed_level = DEFAULT_CLOSED;
-    }
+    memset(e,0,sizeof(*e));
 }
-
-int eye_set_levels(eye_t *e, int ch, float open_level, float closed_level)
+int eye_set_levels(eye_t *e,int ch,float open_level,float closed_level)
 {
-    if (fabsf(open_level - closed_level) < (float)EYE_MIN_SPAN_COUNTS)
-        return 0;
-    e->ch[ch].open_level = open_level;
-    e->ch[ch].closed_level = closed_level;
-    e->ch[ch].closed = 0;
-    e->ch[ch].pending = 0;
+    eye_ch_t *c=&e->ch[ch];
+    if(fabsf(open_level-closed_level)<(float)EYE_MIN_SPAN_COUNTS)return 0;
+    c->open_level=open_level;
+    c->closed_level=closed_level;
+    c->span=closed_level-open_level;
+    c->closed=0;
+    c->pending=0;
+    c->in=0;
+    c->lrn=3;
     return 1;
 }
-
 void eye_reset_episode(eye_t *e)
 {
-    e->in_episode = 0;
-    e->fired = 0;
-    e->both_seen = 0;
-    e->synced = 0;
+    e->in_episode=0;
+    e->fired=0;
+    e->seq=0;
 }
-
-static void update_channel(eye_ch_t *c, uint16_t raw, uint32_t now)
+static float second(const float *r,int n)
 {
-    float v = (float)raw;
-    float span = c->closed_level - c->open_level;
-    float frac = (v - c->open_level) / span;
-    c->frac = frac;
-
-    int want;
-    if (c->closed)
-        want = frac > EYE_OPEN_FRAC;          /* stay closed until clearly open */
-    else
-        want = frac > EYE_CLOSE_FRAC;
-
-    if (want != c->closed) {
-        if (++c->pending >= EYE_DEBOUNCE_SAMPLES) {
-            c->closed = (uint8_t)want;
-            c->pending = 0;
-            c->changed_ms = now;
+    float a=0,b=0;
+    for(int i=0;i<n;i++){
+        if(r[i]>a){b=a;a=r[i];}
+        else if(r[i]>b)b=r[i];
+    }
+    return n>1?b:a;
+}
+static void pulse_done(eye_ch_t *c,uint32_t dur)
+{
+    if(c->lrn==3||dur<EYE_LEARN_MIN_MS||dur>EYE_LEARN_MAX_MS||c->pk<1.5f*c->thr)return;
+    c->rg[c->ri]=c->pk;
+    c->ri=(uint8_t)((c->ri+1)%EYE_RING);
+    if(c->rn<EYE_RING)c->rn++;
+    c->span=(float)c->in*second(c->rg,c->rn);
+    if(c->rn>=2)c->lrn=2;
+}
+static void update_channel(eye_ch_t *c,uint16_t raw,uint32_t now)
+{
+    float v=(float)raw;
+    if(!c->lrn){c->lrn=1;c->open_level=c->pv=v;c->nz=EYE_NOISE_INIT;}
+    float d=v-c->open_level,m=fabsf(d);
+    c->thr=EYE_DELTA_K*c->nz;
+    if(c->thr<EYE_DELTA_MIN)c->thr=EYE_DELTA_MIN;
+    if(!c->in){
+        int sg=d>0?1:-1;
+        c->nz+=(fabsf(v-c->pv)-c->nz)/256.0f;
+        if(c->skip&&(int32_t)(now-c->skip_ms)>0)c->skip=0;
+        if(m>c->thr&&c->skip==sg){
+            c->skip=0;
+            c->fol_ms=now+EYE_FOLLOW_MS;
         }
-    } else {
-        c->pending = 0;
+        if((int32_t)(c->fol_ms-now)>0){
+            c->open_level=v;
+            c->pending=0;
+        }else{
+            c->open_level+=d/(float)(1u<<EYE_BASELINE_SHIFT);
+            if(m>c->thr&&(int32_t)(now-c->ref_ms)>=0){
+                if(++c->pending>=EYE_DEBOUNCE_SAMPLES){
+                    c->in=(int8_t)sg;
+                    c->x0=now;
+                    c->pk=m;
+                    c->pending=0;
+                }
+            }else c->pending=0;
+        }
+    }else{
+        float a=d*(float)c->in;
+        int end=0;
+        if(a>c->pk)c->pk=a;
+        int cl=c->lrn>=2&&c->pk>=EYE_CLOSE_FRAC*fabsf(c->span);
+        if(a<EYE_END_FRAC*c->pk){
+            if(++c->pending>=EYE_DEBOUNCE_SAMPLES){
+                pulse_done(c,now-c->x0);
+                end=1;
+            }
+        }else c->pending=0;
+        if(!end&&now-c->x0>(uint32_t)(c->lrn<2?EYE_REBASE_MS:cl?EYE_STUCK_MS:EYE_RISE_MS)){
+            c->open_level=v;
+            end=1;
+            if(cl){
+                c->skip=(int8_t)-c->in;
+                c->skip_ms=now+EYE_SKIP_MS;
+            }
+        }
+        if(end){
+            c->in=0;
+            c->pending=0;
+            c->ref_ms=now+EYE_REFRACT_MS;
+        }
     }
-
-    /* Track slow drift (ambient IR, frame shifting) while clearly open.
-     * Shift both levels so the span is kept. */
-    if (!c->closed && frac < 0.25f && frac > -0.5f) {
-        float d = (v - c->open_level) / (float)(1u << EYE_BASELINE_SHIFT);
-        c->open_level += d;
-        c->closed_level += d;
+    c->pv=v;
+    int cl=c->in&&c->lrn>=2&&c->pk>=EYE_CLOSE_FRAC*fabsf(c->span);
+    if(cl!=c->closed){
+        c->closed=(uint8_t)cl;
+        c->changed_ms=now;
     }
+    c->closed_level=c->open_level+c->span;
+    c->frac=c->span!=0.0f?(v-c->open_level)/c->span:0.0f;
 }
-
-eye_event_t eye_process(eye_t *e, uint16_t left, uint16_t right, uint32_t now)
+eye_event_t eye_process(eye_t *e,uint16_t left,uint16_t right,uint32_t now)
 {
-    update_channel(&e->ch[EYE_L], left, now);
-    update_channel(&e->ch[EYE_R], right, now);
-
-    const int L = e->ch[EYE_L].closed;
-    const int R = e->ch[EYE_R].closed;
-
-    if (!e->in_episode) {
-        if (!L && !R)
-            return EYE_EV_NONE;
-        e->in_episode = 1;
-        e->fired = 0;
-        e->both_seen = 0;
-        e->synced = 0;
-        e->mask = 0;
-        e->ep_start_ms = now;
+    update_channel(&e->ch[EYE_L],left,now);
+    update_channel(&e->ch[EYE_R],right,now);
+    int c=e->ch[EYE_L].closed||e->ch[EYE_R].closed;
+    if(!e->in_episode){
+        if(c){
+            e->in_episode=1;
+            e->fired=0;
+            e->ep_start_ms=now;
+        }else if(e->seq&&now-e->seq_ms>MULTI_BLINK_GAP_MS){
+            uint8_t n=e->seq;
+            e->seq=0;
+            if(n==2)return EYE_EV_BLINK2;
+            if(n==3)return EYE_EV_BLINK3;
+        }
+        return EYE_EV_NONE;
     }
-    e->mask |= (uint8_t)(L | (R << 1));
-
-    if (L && R && !e->both_seen) {
-        e->both_seen = 1;
-        e->both_start_ms = now;
-        e->synced = (now - e->ep_start_ms) <= BLINK_SYNC_MS;
-    }
-
-    if (!L && !R) {                           /* episode over */
-        eye_event_t ev = EYE_EV_NONE;
-        if (!e->fired && e->both_seen && e->synced &&
-            (now - e->ep_start_ms) <= BLINK_MAX_MS)
-            ev = EYE_EV_BLINK;
-        e->in_episode = 0;
+    uint32_t dur=now-e->ep_start_ms;
+    if(!c){
+        eye_event_t ev=EYE_EV_NONE;
+        e->in_episode=0;
+        if(e->fired==0){
+            ev=EYE_EV_BLINK;
+            if(e->seq<4)e->seq++;
+            e->seq_ms=now;
+            return ev;
+        }
+        e->seq=0;
+        if(e->fired==1)ev=EYE_EV_WINK_LEFT;
+        if(e->fired==2)ev=EYE_EV_WINK_RIGHT;
         return ev;
     }
-
-    if (e->fired)
-        return EYE_EV_NONE;
-
-    uint32_t dur = now - e->ep_start_ms;
-
-    if (e->both_seen) {
-        if (e->synced && L && R && (now - e->both_start_ms) >= DRAG_HOLD_MS) {
-            e->fired = 1;
-            return EYE_EV_BOTH_HOLD;
-        }
-        return EYE_EV_NONE;                   /* blink, or a messy wink: no event */
-    }
-
-    /* Wink: exactly one eye has been closed this episode, and it still is. */
-    if (e->mask == 3u)
-        return EYE_EV_NONE;                   /* eyes took turns: ambiguous */
-    if (dur > WINK_MAX_MS) {
-        e->fired = 1;                         /* rubbing an eye, etc. */
-        return EYE_EV_NONE;
-    }
-    if (dur >= WINK_MIN_MS) {
-        e->fired = 1;
-        return L ? EYE_EV_WINK_LEFT : EYE_EV_WINK_RIGHT;
-    }
+    if(e->fired==0&&dur>=LCLICK_MS){e->fired=1;return EYE_EV_ARM_LEFT;}
+    if(e->fired==1&&dur>=RCLICK_MS){e->fired=2;return EYE_EV_ARM_RIGHT;}
+    if(e->fired==2&&dur>=DRAG_HOLD_MS){e->fired=3;return EYE_EV_BOTH_HOLD;}
+    if(e->fired==3&&dur>=SLEEP_HOLD_MS){e->fired=4;return EYE_EV_BOTH_LONG;}
     return EYE_EV_NONE;
 }
