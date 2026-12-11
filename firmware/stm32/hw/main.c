@@ -55,7 +55,7 @@ static void print_help(void)
                   "  m  toggle cursor / scroll mode\r\n"
                   "  z  recenter the neutral head pose\r\n"
                   "  t  toggle pointer (follow head rotation) / tilt mode\r\n"
-                  "  n  learn the up/down axis: press, then look up once\r\n"
+                  "  n  learn the up/down axis: press, nod once, hold still\r\n"
                   "  y  flip up/down\r\n"
                   "  e  toggle eye stream (200 Hz: E,left,right)\r\n"
                   "  o  toggle multi-blink / long-close gestures\r\n"

@@ -29,7 +29,7 @@ These are off at power-up and are switched from the console.
 | Key | Control |
 |---|---|
 | `k` | Timed clicks in place of winks, for when one eye sensor is weak. Either sensor seeing a closure counts. Closed 350 to 900 ms is a left click, 900 ms to 1.8 s is a right click, both sent when the eyes open, and 1.8 s toggles drag. A beep at 350 ms and a lower one at 900 ms mark the steps. |
-| `t` | Pointer mode in place of tilt. The cursor follows head rotation from the gyro and stops when the head stops, at 6 to 40 px per degree. Left and right are measured around gravity. Up and down use the axis in `PTR_LEFT_X/Y/Z`; type `n` and look up once to learn it, or `y` to flip it. Gyro bias is re-estimated whenever the IMU is still for a second. |
+| `t` | Pointer mode in place of tilt. The cursor follows head rotation from the gyro and stops when the head stops, at 6 to 40 px per degree. Left and right are measured around gravity. Up and down use the axis in `PTR_LEFT_X/Y/Z`; type `n`, nod once and hold still to learn it (its direction is kept), or `y` to flip up/down. Gyro bias is re-estimated whenever the IMU is still for a second. |
 | `o` | Double blink for a double click and triple blink to recenter the neutral pose. With timed clicks on, eyes closed 3.2 s also pauses or resumes. |
 
 ## Layout
@@ -115,7 +115,7 @@ Plug CN1 into a laptop and open the ST-LINK serial port at 115200 8N1.
 | `m` | toggle cursor / scroll mode |
 | `z` | recenter the neutral head pose (tilt mode) |
 | `t` | toggle tilt / pointer mode |
-| `n` | learn the up/down axis: press, then look up once |
+| `n` | learn the up/down axis: press, nod once, hold still |
 | `y` | flip up/down |
 | `e` | 200 Hz eye stream: `E,left,right` |
 | `k` | toggle wink / timed clicks |
