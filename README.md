@@ -20,7 +20,7 @@ Defaults live in `firmware/stm32/app/config.h`.
 
 The cursor freezes while an eye is closed and for 300 ms after a fast head movement, so a click or a nod does not drag the pointer. The first 0.5 s of IMU data at boot becomes a temporary neutral pose. A wink or drag is ignored if the head turned faster than 30°/s during it, because that is usually the frame shifting on the face.
 
-Eye closures are detected as a pulse away from each eye's resting level, in either direction. Each sensor is handled on its own. Its resting level is followed with a time constant of about 0.3 s and its noise is measured while the eye is open. A pulse starts when the signal leaves the resting level by four times the noise, and at least 6 counts, and ends when it falls back to half of its own peak. A pulse counts as a closure when it reaches 60% of the eye's blink size within 150 ms. Button calibration sets that size from the open and closed levels and it then stays fixed until the next power-up. Before calibration the size is learned from blinks: the last six pulse heights are kept and the second largest is used. The LED is purple until an eye has been calibrated or has seen two pulses. A closure that lasts over 4 s is treated as the sensor having moved, and the resting level is reset.
+Eye closures are detected as a pulse away from each eye's resting level, in either direction. Each sensor is handled on its own. Its resting level is followed with a time constant of about 0.3 s and its noise is measured while the eye is open. A pulse starts when the signal leaves the resting level by four times the noise, and at least 6 counts, and ends when it falls back to half of its own peak. A pulse counts as a closure when it reaches 60% of the eye's blink size within 150 ms. Button calibration sets that size from the open and closed levels and it then stays fixed until the next power-up. Before calibration the size is learned from blinks: the last six pulse heights are kept and the second largest is used. A beep marks the moment an eye has seen two pulses. A closure that lasts over 4 s is treated as the sensor having moved, and the resting level is reset.
 
 ## Optional controls
 
@@ -64,7 +64,6 @@ A frame is `0xA5`, type, length, payload, CRC-8/ATM. The STM32 sends mouse repor
 | State | Color |
 |---|---|
 | No ESP32 link | Blue, blinking |
-| Armed, eyes not calibrated or learned yet | Purple |
 | Armed, cursor mode | Green |
 | Scroll mode | Cyan |
 | Paused | Red |
@@ -130,7 +129,7 @@ Angles in the CSV are tenths of a degree. `closeL` and `closeR` are percent clos
 1. Flash the STM32 with nothing attached. Expect a beep, the help text, and `MPU-6050 not responding`. The LED blinks blue.
 2. Add the MPU-6050 (SCL PB8, SDA PB9, INT PE7, 3V3). Reset and check `WHO_AM_I=0x68`. Press `r` and tilt.
 3. Set the axis mapping in `config.h`. With your head level, the accel axis near +16384 is UP. Look down: the axis that goes negative is FWD. Rebuild if the console warns that the mapping is not a proper rotation.
-4. Add the eye sensors. Watch `eyeL` and `eyeR` while blinking; a few hundred counts of change is enough. Then calibrate, or blink twice, and the LED leaves purple.
+4. Add the eye sensors. Watch `eyeL` and `eyeR` while blinking; a few hundred counts of change is enough. Then calibrate.
 5. Add the ESP32-C3 and pair it. The LED goes green.
 6. Add the LED (PE9 red, PE11 green, PE13 blue) and the piezo (PA4). Check each color and `b`.
 

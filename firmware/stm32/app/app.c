@@ -372,9 +372,6 @@ static void update_led(app_t *a, uint32_t now)
         }
     } else if (a->gate == GATE_PAUSED) {
         r = LED_R_MAX;
-    }else if(!a->rdy){
-        r=LED_R_MAX;
-        b=LED_B_MAX;
     } else if (a->scroll_mode) {
         g = LED_G_MAX;
         b = LED_B_MAX;

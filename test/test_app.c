@@ -165,7 +165,7 @@ static void test_boot(void)
     printf("boot\n");
     step_ms(1000);
     CHECK(app.head.neutral_pitch > -1 && app.head.neutral_pitch < 1, "neutral pose captured at boot");
-    CHECK(led[0]==LED_R_MAX&&led[1]==0&&led[2]==LED_B_MAX&&!app.rdy,"no blinks seen yet shows purple");
+    CHECK(led[1] == LED_G_MAX && led[0] == 0 && led[2] == 0, "linked + armed shows green");
     int s = nrep;
     step_ms(2000);
     int dx, dy, wh, pan;
