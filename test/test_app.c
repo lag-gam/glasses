@@ -355,6 +355,29 @@ static void test_calibration(void)
           "failed calibration keeps previous eye levels");
 }
 
+/* Drag-and-drop set: cursor and drag work, but a nod or shake mid-drag must
+ * not change mode or pause. */
+static void test_dragdrop_set(void)
+{
+    printf("drag and drop set: no scroll mode, no shake pause\n");
+    nod_twice();
+    CHECK(app.scroll_mode == 0 && led[1] == LED_G_MAX && led[2] == 0, "double nod: stays in cursor mode, green");
+    shake();
+    CHECK(app.gate == GATE_ARMED, "head shake: does not pause");
+
+    int s = nrep;
+    close_eyes(1, 1, 800);                         /* pick up */
+    CHECK(app.dragging, "both eyes held: drag held");
+    nod_twice();
+    shake();
+    CHECK(app.dragging && app.gate == GATE_ARMED && (last_buttons() & MOUSE_BTN_LEFT),
+          "nod and shake mid-drag: still dragging");
+    move_to(0, 0, 300); step_ms(400);
+    close_eyes(1, 1, 800);                         /* drop */
+    CHECK(!app.dragging && last_buttons() == 0, "both eyes held again: dropped");
+    CHECK(count_presses(s, MOUSE_BTN_RIGHT) == 0, "no stray right click");
+}
+
 static void test_clicks_only(void)
 {
     printf("clicks only: everything but winks is off\n");
@@ -465,12 +488,17 @@ int main(void)
         return 1;
     }
     app_init(&app, &io);
-    printf("=== %s ===\n", CLICKS_ONLY ? "CLICKS_ONLY=1" : "full gesture set");
+    static const char *set_name[] = { "GESTURES=0 clicks only", "GESTURES=1 drag and drop", "GESTURES=2 everything" };
+    printf("=== %s ===\n", set_name[GESTURES]);
     test_protocol();
     test_boot();
     test_blinks();
-    if (CLICKS_ONLY) {
+    if (GESTURES == 0) {
         test_clicks_only();
+    } else if (GESTURES == 1) {
+        test_drag();
+        test_cursor();
+        test_dragdrop_set();
     } else {
         test_drag();
         test_cursor();

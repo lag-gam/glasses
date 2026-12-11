@@ -27,6 +27,9 @@ ASM_SRC = hw/startup_stm32l4r5xx.s
 
 MCU    = -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 DEFS   = -DSTM32L4R5xx -DUSE_HAL_DRIVER
+ifdef GESTURES
+DEFS  += -DGESTURES=$(GESTURES)
+endif
 INCS   = -Iapp -Ihw -I../../shared -I$(HAL)/Inc -I$(DEVICE)/Include -I$(CORE)/Include
 CFLAGS = $(MCU) $(DEFS) $(INCS) -std=gnu11 -O2 -g3 -Wall -Wextra -Wno-unused-parameter \
          -ffunction-sections -fdata-sections -fsingle-precision-constant -MMD -MP

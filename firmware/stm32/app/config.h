@@ -6,18 +6,22 @@
 #define CONFIG_H
 
 /* ---------- which gestures are on ----------
- * CLICKS_ONLY 1: winks are the only output (left / right click). Head tilt,
- * scroll mode (double nod), drag (both eyes held) and shake-to-pause are off,
- * which keeps A/B tests of eye-sensor placement simple. Set it to 0 for the
- * full gesture set. The B1 button and the console still pause and calibrate.
+ * GESTURES 0  clicks only: winks click, nothing else. For A/B tests of
+ *             eye-sensor placement.
+ * GESTURES 1  drag and drop: head tilt moves the cursor, winks click, both
+ *             eyes held picks up and drops. Scroll and shake-pause are off so
+ *             a stray nod or shake can't change mode mid-drag.
+ * GESTURES 2  everything: adds double-nod scroll mode and shake to pause.
+ * The B1 button and the console still pause and calibrate in every set.
+ * Override on the command line: make GESTURES=0
  */
-#ifndef CLICKS_ONLY
-#define CLICKS_ONLY            1
+#ifndef GESTURES
+#define GESTURES               1
 #endif
-#define ENABLE_CURSOR          (!CLICKS_ONLY)   /* head tilt moves the cursor */
-#define ENABLE_SCROLL_MODE     (!CLICKS_ONLY)   /* double nod toggles scroll */
-#define ENABLE_DRAG            (!CLICKS_ONLY)   /* both eyes held toggles drag */
-#define ENABLE_SHAKE_PAUSE     (!CLICKS_ONLY)   /* head shake pauses */
+#define ENABLE_CURSOR          (GESTURES >= 1)  /* head tilt moves the cursor */
+#define ENABLE_DRAG            (GESTURES >= 1)  /* both eyes held toggles drag */
+#define ENABLE_SCROLL_MODE     (GESTURES >= 2)  /* double nod toggles scroll */
+#define ENABLE_SHAKE_PAUSE     (GESTURES >= 2)  /* head shake pauses */
 
 /* ---------- sample rates (must match board.c timer setup) ---------- */
 #define IMU_RATE_HZ            100
