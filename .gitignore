@@ -18,3 +18,4 @@ test/test_clicks.dSYM/
 firmware/stm32/STM32CubeIDE/.settings/
 
 .DS_Store
+logs/
