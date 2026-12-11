@@ -257,7 +257,11 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     int8_t dx, dy, wheel, pan;
     int hold=a->ptr?a->head.lrn!=0:head_gesture_busy(&a->head,now);
 #if CURSOR_HOLD_DURING_WINK
-    hold = hold || eye_any_closed(&a->eye);
+    if (!eye_any_closed(&a->eye))
+        a->eye_closed_ms = 0;
+    else if (!a->eye_closed_ms)
+        a->eye_closed_ms = now ? now : 1;
+    hold = hold || (a->eye_closed_ms && now - a->eye_closed_ms < CURSOR_WINK_HOLD_MAX_MS);
 #endif
     if (hold) {
         head_clear_motion(&a->head);

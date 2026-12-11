@@ -43,6 +43,8 @@
 #define SCROLL_MAX_NOTCH_PER_S 18.0f
 #define CURSOR_HOLD_AFTER_GESTURE_MS 300   /* freeze cursor while nodding/shaking */
 #define CURSOR_HOLD_DURING_WINK      1     /* freeze cursor while an eye is closed */
+#define CURSOR_WINK_HOLD_MAX_MS      400   /* ...but only this long: moving the head shifts
+                                              the eyelid and reads as a long closure */
 
 #ifndef PTR_MODE
 #define PTR_MODE 1          /* 1: turn / nod the head to point (gyro); 0: tilt (t toggles) */

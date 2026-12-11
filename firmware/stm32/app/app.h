@@ -44,6 +44,7 @@ typedef struct {
     uint8_t  ptr;
     uint8_t  rdy;
     uint32_t move_ms;
+    uint32_t eye_closed_ms;     /* when an eye last went from open to closed, 0 = open */
 
     /* link to the ESP32 */
     uint8_t  linked;

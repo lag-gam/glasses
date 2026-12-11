@@ -575,6 +575,10 @@ static void test_pointer(void)
     yaw_rate=-30;eye_closed[0]=eye_closed[1]=1;step_ms(150);eye_closed[0]=eye_closed[1]=0;yaw_rate=0;step_ms(300);
     sum_motion(s,&dx,&dy,&wh,&pan);
     CHECK(dx<40,"cursor holds during a blink (dx=%d)",dx);
+    s=nrep;
+    yaw_rate=-30;eye_closed[0]=1;step_ms(2000);eye_closed[0]=0;yaw_rate=0;step_ms(300);
+    sum_motion(s,&dx,&dy,&wh,&pan);
+    CHECK(dx>100,"an eye that reads closed for seconds stops freezing the cursor after 0.4 s (dx=%d)",dx);
     rot=1;
     app_init(&app,&io);
     app.ptr=1;
