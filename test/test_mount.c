@@ -107,6 +107,58 @@ int main(void)
     CHECK(fabsf(head_rel_pitch(&h)) < 1 && fabsf(head_rel_roll(&h)) < 1,
           "after recenter: pitch %.1f roll %.1f", head_rel_pitch(&h), head_rel_roll(&h));
 
+    /* y flips up/down only, before and after a recenter rebuilds the frame. */
+    head_init(&h);
+    neutral(&h, 0, 0);
+    hold(&h, 0, 0, 2, &now);
+    head_flip_vertical(&h);
+    head_recenter(&h);
+    hold(&h, 12, 15, 5, &now);
+    CHECK(fabsf(head_rel_pitch(&h) - 12) < 1.5f && fabsf(head_rel_roll(&h) - 15) < 1.5f,
+          "flipped frame: pitch %.1f roll %.1f, want 12 15", head_rel_pitch(&h), head_rel_roll(&h));
+    {
+        int8_t dx, dy, wh, pn;
+        h.acc_x = h.acc_y = 0;
+        head_motion(&h, 0.1f, 0, &dx, &dy, &wh, &pn);
+        CHECK(dx > 0 && dy < 0, "flipped: chin down + right ear gave dx %d dy %d, want right and up", dx, dy);
+        head_flip_vertical(&h);
+        h.acc_x = h.acc_y = 0;
+        head_motion(&h, 0.1f, 0, &dx, &dy, &wh, &pn);
+        CHECK(dx > 0 && dy > 0, "unflipped: dx %d dy %d, want right and down", dx, dy);
+    }
+
+    /* Shaking pauses and double-nodding toggles scroll; on this mounting
+     * the old axis map swapped the two. */
+    {
+        int shakes = 0, nods = 0;
+        head_init(&h);
+        neutral(&h, 0, 0);
+        hold(&h, 0, 0, 2, &now);
+        for (int k = 0; k < 6; k++) {
+            float turn2[3] = { 0, 0, (k & 1) ? -150.0f : 150.0f };
+            for (int i = 0; i < 8; i++) {
+                imu_sample_t s2 = pose(0, 0, turn2);
+                head_event_t ev = head_update(&h, &s2, 0.02f, now += 20);
+                shakes += ev == HEAD_EV_SHAKE;
+                nods += ev == HEAD_EV_DOUBLE_NOD;
+            }
+        }
+        CHECK(shakes >= 1 && nods == 0, "head shake: %d shakes, %d double nods", shakes, nods);
+
+        shakes = nods = 0;
+        hold(&h, 0, 0, 2, &now);
+        for (int k = 0; k < 4; k++) {
+            float nod2[3] = { 0, (k & 1) ? -150.0f : 150.0f, 0 };
+            for (int i = 0; i < 8; i++) {
+                imu_sample_t s2 = pose(0, 0, nod2);
+                head_event_t ev = head_update(&h, &s2, 0.02f, now += 20);
+                shakes += ev == HEAD_EV_SHAKE;
+                nods += ev == HEAD_EV_DOUBLE_NOD;
+            }
+        }
+        CHECK(nods >= 1 && shakes == 0, "double nod: %d shakes, %d double nods", shakes, nods);
+    }
+
     printf(failures ? "%d FAILED\n" : "mount: ALL PASSED\n", failures);
     return failures != 0;
 }
