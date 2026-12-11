@@ -31,7 +31,8 @@ LOGDIR = os.path.join(REPO, "logs")
 CONFIG = os.path.join(REPO, "firmware", "stm32", "app", "config.h")
 
 GATES = {0: "armed", 1: "paused", 2: "calibrating"}
-COL_AX, COL_CLOSE_L, COL_CLOSE_R, COL_GATE = 1, 11, 12, 13
+COL_AX, COL_EYE_L, COL_EYE_R, COL_CLOSE_L, COL_CLOSE_R, COL_GATE = 1, 7, 8, 11, 12, 13
+PINNED_LOW, PINNED_HIGH, GOOD_SWING = 300, 3900, 100   # match EYE_PINNED_* in config.h
 EYE_LINE = re.compile(r"eye: (miss, )?(.*?) (\d+)ms peak L=(-?\d+) R=(-?\d+)")
 
 TRIALS = [
@@ -108,7 +109,7 @@ class Board:
         self.msgs.append((t, text))
         self.log.write(f"{t:.3f}\tMSG\t{text}\n")
         if self.echo:
-            out(f"    board: {text}")
+            out(f"\r\033[K    board: {text}")
 
     def wait(self, secs):
         end = self.now() + secs
@@ -144,13 +145,45 @@ class Board:
         return None
 
 
-# ---------- 1. calibration ----------
+# ---------- 1. aim and calibrate ----------
+
+def aim_label(v):
+    if v < PINNED_LOW:
+        return "TOO CLOSE"
+    if v > PINNED_HIGH:
+        return "SEES NOTHING"
+    return "in range"
+
+
+def aim(b):
+    """Live readout until SPACE or k. Each sensor should be in range and swing when you blink."""
+    out("Live readings from the last 2 s. Blink slowly a few times while you adjust.")
+    out(f"Good: 'in range' (not near 0 or 4095) and a blink swing of {GOOD_SWING}+.")
+    out("SPACE to calibrate, k to skip and keep the current calibration.\n")
+    while True:
+        k = b.pump(0.1)
+        if k in (" ", "k"):
+            out()
+            return k
+        recent = [v for t, v in b.rows if t >= b.now() - 2.0]
+        if not recent:
+            continue
+        parts = []
+        for name, col in (("L", COL_EYE_L), ("R", COL_EYE_R)):
+            vals = [v[col] for v in recent]
+            swing = max(vals) - min(vals)
+            ok = "ok" if swing >= GOOD_SWING and aim_label(vals[-1]) == "in range" else ".."
+            parts.append(f"{name} {vals[-1]:4d} {aim_label(vals[-1]):<12} swing {swing:4d} {ok}")
+        sys.stdout.write("\r\033[K" + "   |   ".join(parts))
+        sys.stdout.flush()
+
 
 def calibrate(b):
-    heading("1. Calibrate the eyes")
+    heading("1. Aim the sensors and calibrate")
     out("Glasses on, sitting the way you will for the demo.")
-    out("SPACE to calibrate, k to keep the current calibration.")
-    while b.key(" k") == " ":
+    out("Each sensor should look at the eye itself (where the upper lid comes down),")
+    out("a few millimetres away, not at the cheek or the lower lid.")
+    while aim(b) == " ":
         start = len(b.msgs)
         b.send(b" ")
         out("Eyes OPEN, looking at the screen. Press SPACE.")
@@ -164,10 +197,11 @@ def calibrate(b):
         b.send(b" ")
         res = b.msg_since(start, ["cal: done", "kept old", "cancelled"], 8)
         if res and "cal: done" in res:
+            b.wait(0.5)
             out("Calibrated.")
             return
-        out("Calibration did not pass (see the board lines above). Re-aim the weak sensor.")
-        out("SPACE to try again, k to go on with the old calibration.")
+        b.wait(0.5)
+        out("Calibration did not pass. Re-aim the sensor named above, then try again.\n")
 
 
 # ---------- 2. head axes ----------
