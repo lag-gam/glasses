@@ -14,3 +14,4 @@ test/test_app.dSYM/
 firmware/stm32/STM32CubeIDE/.settings/
 
 .DS_Store
+test/replay
