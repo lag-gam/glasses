@@ -16,6 +16,7 @@ void eye_init(eye_t *e)
         e->ch[i].open_level = DEFAULT_OPEN;
         e->ch[i].closed_level = DEFAULT_CLOSED;
     }
+    e->need_open = 1;
 }
 
 int eye_set_levels(eye_t *e, int ch, float open_level, float closed_level)
@@ -44,6 +45,7 @@ const char *eye_miss_name(int miss)
 void eye_reset_episode(eye_t *e)
 {
     e->miss = EYE_MISS_NONE;
+    e->need_open = 1;
     e->in_episode = 0;
     e->fired = 0;
     e->both_seen = 0;
@@ -89,6 +91,15 @@ eye_event_t eye_process(eye_t *e, uint16_t left, uint16_t right, uint32_t now)
 
     const int L = e->ch[EYE_L].closed;
     const int R = e->ch[EYE_R].closed;
+
+    /* After arming or calibrating, a sensor that reads "closed" (mis-aimed,
+     * or the eyes still shut from calibration) must not click: wait until
+     * both eyes have read open once. */
+    if (e->need_open) {
+        if (L || R)
+            return EYE_EV_NONE;
+        e->need_open = 0;
+    }
 
     if (!e->in_episode) {
         if (!L && !R)

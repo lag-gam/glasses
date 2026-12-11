@@ -53,6 +53,7 @@ typedef struct {
     uint8_t  both_seen;      /* both eyes have been closed at once */
     uint8_t  synced;         /* ...and they closed within BLINK_SYNC_MS */
     uint8_t  mask;           /* bit0 left, bit1 right: eyes closed at any point this episode */
+    uint8_t  need_open;      /* after a reset, ignore closures until both eyes read open */
     uint32_t ep_start_ms;
     uint32_t both_start_ms;
     /* diagnostics for the episode that just fired or ended */
