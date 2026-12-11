@@ -340,6 +340,26 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         a->io->send_mouse(a->buttons, dx, dy, wheel, pan);
 }
 
+/* One line per eye episode, so a test can see what was detected and why a
+ * gesture missed: "eye: wink L 240ms peak L=95 R=32". */
+static void log_eye(app_t *a, eye_event_t ev)
+{
+    static const char *names[] = { "", "wink L", "wink R", "both held", "blink" };
+    eye_t *e = &a->eye;
+    char m[96];
+    if (ev != EYE_EV_NONE)
+        snprintf(m, sizeof m, "eye: %s", names[ev]);
+    else if (e->miss != EYE_MISS_NONE)
+        snprintf(m, sizeof m, "eye: miss, %s", eye_miss_name(e->miss));
+    else
+        return;
+    e->miss = EYE_MISS_NONE;
+    size_t n = strlen(m);
+    snprintf(m + n, sizeof m - n, " %lums peak L=%d R=%d", (unsigned long)e->ep_ms,
+             (int)(e->peak[EYE_L] * 100.0f), (int)(e->peak[EYE_R] * 100.0f));
+    say(a, m);
+}
+
 void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
 {
     a->raw_eye[EYE_L] = left;
@@ -359,6 +379,7 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
     }
 
     eye_event_t ev = eye_process(&a->eye, left, right, now);
+    log_eye(a, ev);
     if (a->gate != GATE_ARMED || ev == EYE_EV_NONE || ev == EYE_EV_BLINK)
         return;
 

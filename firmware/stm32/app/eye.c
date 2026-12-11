@@ -29,8 +29,21 @@ int eye_set_levels(eye_t *e, int ch, float open_level, float closed_level)
     return 1;
 }
 
+const char *eye_miss_name(int miss)
+{
+    switch (miss) {
+    case EYE_MISS_WINK_SHORT:   return "wink too short";
+    case EYE_MISS_WINK_LONG:    return "wink too long";
+    case EYE_MISS_TOOK_TURNS:   return "eyes took turns";
+    case EYE_MISS_NOT_TOGETHER: return "both closed, not together";
+    case EYE_MISS_HOLD_SHORT:   return "both closed, opened before hold";
+    default:                    return "none";
+    }
+}
+
 void eye_reset_episode(eye_t *e)
 {
+    e->miss = EYE_MISS_NONE;
     e->in_episode = 0;
     e->fired = 0;
     e->both_seen = 0;
@@ -86,8 +99,13 @@ eye_event_t eye_process(eye_t *e, uint16_t left, uint16_t right, uint32_t now)
         e->synced = 0;
         e->mask = 0;
         e->ep_start_ms = now;
+        e->peak[0] = e->peak[1] = 0.0f;
     }
     e->mask |= (uint8_t)(L | (R << 1));
+    e->ep_ms = now - e->ep_start_ms;
+    for (int i = 0; i < 2; i++)
+        if (e->ch[i].frac > e->peak[i])
+            e->peak[i] = e->ch[i].frac;
 
     if (L && R && !e->both_seen) {
         e->both_seen = 1;
@@ -100,6 +118,9 @@ eye_event_t eye_process(eye_t *e, uint16_t left, uint16_t right, uint32_t now)
         if (!e->fired && e->both_seen && e->synced &&
             (now - e->ep_start_ms) <= BLINK_MAX_MS)
             ev = EYE_EV_BLINK;
+        else if (!e->fired)
+            e->miss = e->both_seen ? (e->synced ? EYE_MISS_HOLD_SHORT : EYE_MISS_NOT_TOGETHER)
+                    : e->mask == 3u ? EYE_MISS_TOOK_TURNS : EYE_MISS_WINK_SHORT;
         e->in_episode = 0;
         return ev;
     }
@@ -122,6 +143,7 @@ eye_event_t eye_process(eye_t *e, uint16_t left, uint16_t right, uint32_t now)
         return EYE_EV_NONE;                   /* eyes took turns: ambiguous */
     if (dur > WINK_MAX_MS) {
         e->fired = 1;                         /* rubbing an eye, etc. */
+        e->miss = EYE_MISS_WINK_LONG;
         return EYE_EV_NONE;
     }
     if (dur >= WINK_MIN_MS) {
