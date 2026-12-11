@@ -58,11 +58,15 @@
 #define PTR_LEARN_MS 250
 #define PTR_LEARN_TIMEOUT_MS 5000
 #define PTR_SCROLL_NOTCH_PER_DEG 0.4f
+/* Head's left axis in sensor coordinates: the axis the head turns about when
+ * nodding, measured from the gyro while wearing the glasses (Dec 10). Only
+ * its direction matters; the head frame takes up from gravity. */
 #ifndef PTR_LEFT_X
-#define PTR_LEFT_X (-0.41f)
-#define PTR_LEFT_Y 0.09f
-#define PTR_LEFT_Z 0.90f
+#define PTR_LEFT_X (-0.96f)
+#define PTR_LEFT_Y (-0.06f)
+#define PTR_LEFT_Z 0.27f
 #endif
+#define AXIS_SETTLE_SAMPLES 25             /* still 0.5 s after learning the axis, then recenter */
 /* ---------- nod / shake (gyro) ---------- */
 #define SWING_THRESH_DPS       90.0f       /* a fast head movement */
 #define SWING_RELEASE_DPS      30.0f
