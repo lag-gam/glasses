@@ -7,8 +7,7 @@ the firmware thinks that eye is, and OPEN / CLOSED as the firmware decides it.
 Board messages (clicks, calibration) print above the live line.
 
 Keys:
-    SPACE  calibrate step by step (start, measure open, close eyes, measure closed)
-    x      cancel calibration
+    c      calibrate (2 s eyes open, then 2 s closed at the beep)
     p      pause / resume clicks
     s      status
     q      quit (Ctrl-C works too)
@@ -26,7 +25,7 @@ import tty
 import serial
 
 WIDTH = 12
-FORWARD = b" xps"
+FORWARD = b"cps"
 
 
 def bar(v):
@@ -47,7 +46,7 @@ def main():
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     tty.setcbreak(fd)            # keys arrive one at a time; Ctrl-C still works
-    print("SPACE calibrate · x cancel · p pause · s status · q quit\n")
+    print("c calibrate · p pause · s status · q quit\n")
 
     buf = b""
     state = ["open", "open"]
