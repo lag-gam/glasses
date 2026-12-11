@@ -44,7 +44,7 @@
 #define CURSOR_HOLD_AFTER_GESTURE_MS 300   /* freeze cursor while nodding/shaking */
 #define CURSOR_HOLD_DURING_WINK      1     /* freeze cursor while an eye is closed */
 
-#define PTR_MODE 1
+#define PTR_MODE 0
 #define PTR_DEAD_DPS 1.5f
 #define PTR_GAIN_MIN 6.0f
 #define PTR_GAIN_MAX 40.0f
@@ -63,7 +63,6 @@
 #define PTR_LEFT_Y 0.09f
 #define PTR_LEFT_Z 0.90f
 #endif
-
 /* ---------- nod / shake (gyro) ---------- */
 #define SWING_THRESH_DPS       90.0f       /* a fast head movement */
 #define SWING_RELEASE_DPS      30.0f
@@ -77,14 +76,14 @@
 #define EYE_CLOSE_FRAC         0.60f       /* closure fraction to call "closed" */
 #define EYE_OPEN_FRAC          0.40f       /* closure fraction to call "open" (hysteresis) */
 #define EYE_DEBOUNCE_SAMPLES   2           /* 10 ms at 200 Hz */
-#define EYE_BASELINE_SHIFT     6
+#define EYE_BASELINE_SHIFT 6
 #define EYE_MIN_SPAN_COUNTS    120         /* open/closed gap below this = bad calibration */
 
 #define BLINK_SYNC_MS          80          /* both eyes closing within this = blink candidate */
 #define BLINK_MAX_MS           250         /* blinks shorter than this are ignored */
-#define WINK_MIN_MS            250         /* one eye closed this long, other open = wink */
-#define WINK_MAX_MS            1200        /* longer = rubbing eye, cancel */
-#define DRAG_HOLD_MS           1800        /* both closed this long = drag toggle */
+#define WINK_MIN_MS            180         /* one eye closed this long, other open = wink */
+#define WINK_MAX_MS            1500        /* longer = rubbing eye, cancel */
+#define DRAG_HOLD_MS           600         /* both closed this long = drag toggle */
 #define MULTI_BLINK_GAP_MS 250
 #define EYE_REBASE_MS 1500
 #define EYE_STUCK_MS 4000
@@ -103,7 +102,7 @@
 #define RCLICK_MS 900
 #define CLICK_STILL_DPS 30.0f
 #define CLICK_STILL_MS 100
-#define WINK_DRAG_MS 400
+#define TDRAG_MS 1800
 #define SLEEP_HOLD_MS 3200
 
 /* ---------- clicks ---------- */

@@ -135,7 +135,6 @@ static float ptr_curve(float w)
     m*=PTR_GAIN_MIN+(PTR_GAIN_MAX-PTR_GAIN_MIN)*k;
     return w<0?-m:m;
 }
-
 /* ---------- swing detector ---------- */
 
 static void swing_push(swing_t *w, int8_t sign, uint32_t now)
@@ -212,8 +211,8 @@ head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t no
 
     head_event_t pe=ptr_update(h,gyr,dt,now);
     if(pe!=HEAD_EV_NONE)return pe;
-    int new_nod = swing_update(&h->nod, PTR_MODE?h->pr:h->rate[1], now);
-    int new_shake = swing_update(&h->shake, PTR_MODE?h->yr:h->rate[2], now);
+    int new_nod=swing_update(&h->nod,h->ptr?h->pr:h->rate[1],now);
+    int new_shake=swing_update(&h->shake,h->ptr?h->yr:h->rate[2],now);
     if (h->nod.active || h->shake.active)
         h->last_swing_ms = now;
 
@@ -281,8 +280,8 @@ static int8_t take(float *acc, float add)
 void head_motion(head_t *h, float dt, int scroll_mode,
                  int8_t *dx, int8_t *dy, int8_t *wheel, int8_t *pan)
 {
-    float sp = speed_curve(head_rel_pitch(h))*h->gain;   /* chin down  -> + */
-    float sr = speed_curve(head_rel_roll(h))*h->gain;    /* right ear down -> + */
+    float sp=speed_curve(head_rel_pitch(h))*h->gain;
+    float sr=speed_curve(head_rel_roll(h))*h->gain;
 
     *dx = *dy = *wheel = *pan = 0;
     if (!scroll_mode) {

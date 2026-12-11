@@ -44,9 +44,6 @@ typedef struct {
     uint8_t  ptr;
     uint8_t  rdy;
     uint32_t move_ms;
-    uint8_t  lhold;
-    uint8_t  ldrag;
-    uint32_t lpress_ms;
 
     /* link to the ESP32 */
     uint8_t  linked;

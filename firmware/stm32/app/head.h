@@ -53,7 +53,7 @@ typedef struct {
     float    gain;
     float    up[3],left[3],gm[3],lv[3];
     float    yr,pr;
-    uint8_t  still,lrn;
+    uint8_t  still,lrn,ptr;
     uint32_t lrn_ms;
 } head_t;
 
@@ -82,7 +82,6 @@ void head_set_neutral(head_t *h, float pitch_deg, float roll_deg, const float gy
 void head_recenter(head_t *h);
 void head_learn_start(head_t *h,uint32_t now_ms);
 void head_point(head_t *h,float dt,int scroll_mode,int8_t *dx,int8_t *dy,int8_t *wheel,int8_t *pan);
-
 /* True while a fast movement is happening or just ended: cursor should hold. */
 int  head_gesture_busy(const head_t *h, uint32_t now_ms);
 

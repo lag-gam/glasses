@@ -50,7 +50,6 @@ static void release_all(app_t *a)
     a->left_release_ms = 0;
     a->right_release_ms = 0;
     a->reclick_ms=0;
-    a->lhold=a->ldrag=0;
     send_buttons(a, 0);
     head_clear_motion(&a->head);
 }
@@ -197,6 +196,7 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     }
     a->last_imu_ms = now;
 
+    a->head.ptr=a->ptr;
     head_event_t ev = head_update(&a->head, s, dt, now);
     for(int i=0;i<3;i++)if(a->head.rate[i]>CLICK_STILL_DPS||a->head.rate[i]<-CLICK_STILL_DPS)a->move_ms=now;
 
@@ -255,22 +255,16 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     }
 
     int8_t dx, dy, wheel, pan;
-    int hold = a->ptr?a->head.lrn!=0:head_gesture_busy(&a->head, now);
+    int hold=a->ptr?a->head.lrn!=0:head_gesture_busy(&a->head,now);
 #if CURSOR_HOLD_DURING_WINK
-    int drag=a->lhold&&!a->eye.ch[EYE_R].closed&&after(now,a->lpress_ms+WINK_DRAG_MS);
-    if(drag&&!a->ldrag){
-        a->ldrag=1;
-        a->io->beep(TONE_DRAG_ON,30);
-        say(a,"wink drag");
-    }
-    hold = hold || (eye_any_closed(&a->eye)&&!drag);
+    hold = hold || eye_any_closed(&a->eye);
 #endif
     if (hold) {
         head_clear_motion(&a->head);
         return;
     }
     if(a->ptr)head_point(&a->head,dt,a->scroll_mode,&dx,&dy,&wheel,&pan);
-    else head_motion(&a->head, dt, a->scroll_mode, &dx, &dy, &wheel, &pan);
+    else head_motion(&a->head,dt,a->scroll_mode,&dx,&dy,&wheel,&pan);
     if (dx || dy || wheel || pan)
         a->io->send_mouse(a->buttons, dx, dy, wheel, pan);
 }
@@ -295,10 +289,6 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
         a->rdy=1;
         a->io->beep(TONE_CAL_OK,120);
         say(a,"eyes learned from blinks");
-    }
-    if(a->lhold&&!a->eye.ch[EYE_L].closed&&after(now,a->lpress_ms+CLICK_PRESS_MS)){
-        a->lhold=a->ldrag=0;
-        if(!a->dragging)send_buttons(a,(uint8_t)(a->buttons&~MOUSE_BTN_LEFT));
     }
     if(ev==EYE_EV_BOTH_LONG){
         if(a->opt){
@@ -328,13 +318,14 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
             break;
         }
         send_buttons(a, a->buttons | MOUSE_BTN_LEFT);
-        a->lhold=1;
-        a->lpress_ms=now;
+        a->left_release_ms = now + CLICK_PRESS_MS;
+        a->io->beep(TONE_CLICK, 40);
         say(a, "left click");
         break;
     case EYE_EV_WINK_RIGHT:
         send_buttons(a, a->buttons | MOUSE_BTN_RIGHT);
         a->right_release_ms = now + CLICK_PRESS_MS;
+        a->io->beep(TONE_RCLICK, 40);
         say(a, "right click");
         break;
     case EYE_EV_BOTH_HOLD:
@@ -381,7 +372,7 @@ static void update_led(app_t *a, uint32_t now)
         }
     } else if (a->gate == GATE_PAUSED) {
         r = LED_R_MAX;
-    } else if (!a->rdy) {
+    }else if(!a->rdy){
         r=LED_R_MAX;
         b=LED_B_MAX;
     } else if (a->scroll_mode) {

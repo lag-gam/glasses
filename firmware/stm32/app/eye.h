@@ -56,7 +56,7 @@ typedef struct {
     uint8_t  mask;           /* bit0 left, bit1 right: eyes closed at any point this episode */
     uint32_t ep_start_ms;
     uint32_t both_start_ms;
-    uint8_t  seq;
+    uint8_t  seq,tm;
     uint32_t seq_ms;
 } eye_t;
 

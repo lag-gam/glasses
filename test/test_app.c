@@ -165,7 +165,7 @@ static void test_boot(void)
     printf("boot\n");
     step_ms(1000);
     CHECK(app.head.neutral_pitch > -1 && app.head.neutral_pitch < 1, "neutral pose captured at boot");
-    CHECK(led[0]==LED_R_MAX&&led[1]==0&&led[2]==LED_B_MAX&&!app.rdy, "no blinks seen yet shows purple");
+    CHECK(led[0]==LED_R_MAX&&led[1]==0&&led[2]==LED_B_MAX&&!app.rdy,"no blinks seen yet shows purple");
     int s = nrep;
     step_ms(2000);
     int dx, dy, wh, pan;
@@ -175,43 +175,44 @@ static void test_boot(void)
 
 static void test_blinks(void)
 {
-    printf("blinks and timed clicks\n");
+    printf("blinks and winks\n");
     int s = nrep;
-    close_eyes(1,0,500);
-    CHECK(count_presses(s,0xFF)==0,"long close before any blink does nothing");
     for (int i = 0; i < 5; i++) close_eyes(1, 1, 120 + i * 25);
     CHECK(count_presses(s, 0xFF) == 0, "5 normal blinks (120-220 ms) ignored");
     CHECK(app.rdy&&led[1]==LED_G_MAX&&led[0]==0&&led[2]==0&&fabsf(app.eye.ch[0].closed_level-1400)<40&&fabsf(app.eye.ch[1].open_level-2600)<40,"eye levels learned from blinks, green (L %.0f/%.0f)",app.eye.ch[0].open_level,app.eye.ch[0].closed_level);
+
     s = nrep;
-    eye_closed[0] = 1; step_ms(20); eye_closed[1] = 1; step_ms(150);
+    eye_closed[0] = 1; step_ms(20); eye_closed[1] = 1; step_ms(150);   /* slightly staggered blink */
     eye_closed[0] = eye_closed[1] = 0; step_ms(300);
     CHECK(count_presses(s, 0xFF) == 0, "staggered blink (20 ms offset) ignored");
+
     s = nrep;
-    close_eyes(1, 1, 500);
-    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 1 && count_presses(s, MOUSE_BTN_RIGHT) == 0 && last_buttons() == 0, "eyes closed 0.5 s -> one left click on reopen");
+    close_eyes(1, 0, 350);
+    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 1 && last_buttons() == 0, "left wink -> one left click, released");
+
     s = nrep;
-    close_eyes(1, 0, 500);
-    close_eyes(0, 1, 500);
-    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 2 && count_presses(s, MOUSE_BTN_RIGHT) == 0, "one sensor seeing it is enough, either side");
-    s = nrep;
-    close_eyes(1, 1, 1200);
-    CHECK(count_presses(s, MOUSE_BTN_RIGHT) == 1 && count_presses(s, MOUSE_BTN_LEFT) == 0 && last_buttons() == 0, "eyes closed 1.2 s -> one right click");
+    close_eyes(0, 1, 350);
+    CHECK(count_presses(s, MOUSE_BTN_RIGHT) == 1 && last_buttons() == 0, "right wink -> one right click, released");
+
     s = nrep;
     close_eyes(1, 0, 100);
-    CHECK(count_presses(s, 0xFF) == 0, "100 ms twitch ignored");
-    s=nrep;
-    int b0=nbeep;
-    eye_closed[0]=eye_closed[1]=1;step_ms(1000);
-    CHECK(nbeep-b0==2&&count_presses(s,0xFF)==0,"two cue beeps while closed, nothing sent until the eyes open");
-    eye_closed[0]=eye_closed[1]=0;step_ms(300);
+    CHECK(count_presses(s, 0xFF) == 0, "100 ms one-eye twitch ignored");
+
+    s = nrep;
+    close_eyes(1, 0, 2500);
+    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 1, "long one-eye close still clicks once (fires at %d ms)", WINK_MIN_MS);
 }
 
 static void test_drag(void)
 {
     printf("drag\n");
     int s = nrep;
-    close_eyes(1, 1, 2000);
-    CHECK(app.dragging && (last_buttons() & MOUSE_BTN_LEFT) && count_presses(s,MOUSE_BTN_RIGHT)==0, "eyes closed 2 s: drag held");
+    close_eyes(1, 1, 400);
+    CHECK(count_presses(s, 0xFF) == 0, "both closed 400 ms: nothing");
+
+    close_eyes(1, 1, 800);
+    CHECK(app.dragging && (last_buttons() & MOUSE_BTN_LEFT), "both closed 800 ms: drag held");
+
     s = nrep;
     move_to(0, 15, 200);
     step_ms(500);
@@ -222,11 +223,9 @@ static void test_drag(void)
     CHECK(dx > 0 && held, "cursor moves with button held (dx=%d)", dx);
     move_to(0, 0, 200);
     step_ms(300);
-    close_eyes(1, 1, 2000);
-    CHECK(!app.dragging && last_buttons() == 0, "eyes closed 2 s again: drag released");
-    close_eyes(1,1,2000);
-    close_eyes(1,1,500);
-    CHECK(!app.dragging&&last_buttons()==0,"a left-click close also ends a drag");
+
+    close_eyes(1, 1, 800);
+    CHECK(!app.dragging && last_buttons() == 0, "both closed again: drag released");
 }
 
 static void test_cursor(void)
@@ -329,6 +328,57 @@ static void test_pause(void)
     CHECK(app.gate == GATE_ARMED, "short button press -> armed");
 }
 
+static void test_timed(void)
+{
+    printf("timed clicks\n");
+    int s=nrep;
+    for(int i=0;i<5;i++)close_eyes(1,1,120+i*25);
+    CHECK(count_presses(s,0xFF)==0,"5 normal blinks (120-220 ms) ignored");
+    s=nrep;
+    eye_closed[0]=1;step_ms(20);eye_closed[1]=1;step_ms(150);
+    eye_closed[0]=eye_closed[1]=0;step_ms(300);
+    CHECK(count_presses(s,0xFF)==0,"staggered blink (20 ms offset) ignored");
+    s=nrep;
+    close_eyes(1,1,500);
+    CHECK(count_presses(s,MOUSE_BTN_LEFT)==1&&count_presses(s,MOUSE_BTN_RIGHT)==0&&last_buttons()==0,"eyes closed 0.5 s -> one left click on reopen");
+    s=nrep;
+    close_eyes(1,0,500);
+    close_eyes(0,1,500);
+    CHECK(count_presses(s,MOUSE_BTN_LEFT)==2&&count_presses(s,MOUSE_BTN_RIGHT)==0,"one sensor seeing it is enough, either side");
+    s=nrep;
+    close_eyes(1,1,1200);
+    CHECK(count_presses(s,MOUSE_BTN_RIGHT)==1&&count_presses(s,MOUSE_BTN_LEFT)==0&&last_buttons()==0,"eyes closed 1.2 s -> one right click");
+    s=nrep;
+    close_eyes(1,0,100);
+    CHECK(count_presses(s,0xFF)==0,"100 ms twitch ignored");
+    s=nrep;
+    int b0=nbeep;
+    eye_closed[0]=eye_closed[1]=1;step_ms(1000);
+    CHECK(nbeep-b0==2&&count_presses(s,0xFF)==0,"two cue beeps while closed, nothing sent until the eyes open");
+    eye_closed[0]=eye_closed[1]=0;step_ms(300);
+}
+static void test_tdrag(void)
+{
+    printf("timed drag\n");
+    int s=nrep;
+    close_eyes(1,1,2000);
+    CHECK(app.dragging&&(last_buttons()&MOUSE_BTN_LEFT)&&count_presses(s,MOUSE_BTN_RIGHT)==0,"eyes closed 2 s: drag held");
+    s=nrep;
+    move_to(0,15,200);
+    step_ms(500);
+    int dx,dy,wh,pan;
+    sum_motion(s,&dx,&dy,&wh,&pan);
+    int held=1;
+    for(int i=s;i<nrep;i++) if(!(reps[i].b&MOUSE_BTN_LEFT)) held=0;
+    CHECK(dx>0&&held,"cursor moves with button held (dx=%d)",dx);
+    move_to(0,0,200);
+    step_ms(300);
+    close_eyes(1,1,2000);
+    CHECK(!app.dragging&&last_buttons()==0,"eyes closed 2 s again: drag released");
+    close_eyes(1,1,2000);
+    close_eyes(1,1,500);
+    CHECK(!app.dragging&&last_buttons()==0,"a left-click close also ends a drag");
+}
 static void blinks(int n)
 {
     for(int i=0;i<n;i++){
@@ -384,7 +434,6 @@ static void test_optical(void)
     close_eyes(1,1,800);
     CHECK(!app.dragging&&last_buttons()==0,"drag released");
 }
-
 static void test_calibration(void)
 {
     printf("calibration\n");
@@ -408,10 +457,10 @@ static void test_calibration(void)
           "left levels learned (open %.0f, closed %.0f)", app.eye.ch[0].open_level, app.eye.ch[0].closed_level);
 
     s = nrep;
-    close_eyes(1, 1, 500);
+    close_eyes(0, 1, 350);
     close_eyes(1, 1, 150);
-    CHECK(count_presses(s, MOUSE_BTN_LEFT) == 1 && count_presses(s, MOUSE_BTN_RIGHT) == 0,
-          "inverted sensors: timed close clicks, blink ignored");
+    CHECK(count_presses(s, MOUSE_BTN_RIGHT) == 1 && count_presses(s, MOUSE_BTN_LEFT) == 0,
+          "inverted sensors: right wink clicks, blink ignored");
 
     /* Bad calibration: user forgot to close eyes. */
     button = 1; step_ms(BUTTON_HOLD_MS + 50); button = 0;
@@ -425,6 +474,7 @@ static void test_relearn(void)
     printf("learning on a fresh boot\n");
     app_init(&app,&io);
     app.ptr=0;
+    app.eye.tm=1;
     open_lvl[0]=1200;closed_lvl[0]=1900;
     open_lvl[1]=3300;closed_lvl[1]=2700;
     eye_closed[0]=eye_closed[1]=1;step_ms(2500);
@@ -448,12 +498,12 @@ static void test_relearn(void)
     close_eyes(1,1,500);
     CHECK(count_presses(s,MOUSE_BTN_LEFT)==1,"clicks again once the head is still");
 }
-
 static void test_one_eye(void)
 {
     printf("small signals and one working eye\n");
     app_init(&app,&io);
     app.ptr=0;
+    app.eye.tm=1;
     open_lvl[0]=3880;closed_lvl[0]=3810;
     open_lvl[1]=3978;closed_lvl[1]=3978;
     step_ms(2000);
@@ -473,6 +523,7 @@ static void test_one_eye(void)
     CHECK(count_presses(s,MOUSE_BTN_LEFT)==1,"still clicks after the drift");
     app_init(&app,&io);
     app.ptr=0;
+    app.eye.tm=1;
     open_lvl[0]=3978;closed_lvl[0]=3978;
     open_lvl[1]=1500;closed_lvl[1]=1560;
     step_ms(2000);
@@ -482,7 +533,6 @@ static void test_one_eye(void)
     CHECK(count_presses(s,MOUSE_BTN_LEFT)==1&&count_presses(s,MOUSE_BTN_RIGHT)==0,"only the right sensor works: long blink is still a left click");
     open_lvl[0]=open_lvl[1]=2600;closed_lvl[0]=closed_lvl[1]=1400;
 }
-
 static void test_pointer(void)
 {
     printf("pointer mode\n");
@@ -490,6 +540,7 @@ static void test_pointer(void)
     pitch_deg=20;roll_deg=-30;prev_pitch=20;prev_roll=-30;
     gb[0]=-3.8f;gb[1]=-1.5f;gb[2]=-1.1f;
     app_init(&app,&io);
+    app.ptr=1;
     step_ms(3000);
     s=nrep;step_ms(5000);
     sum_motion(s,&dx,&dy,&wh,&pan);
@@ -526,6 +577,7 @@ static void test_pointer(void)
     CHECK(dx<40,"cursor holds during a blink (dx=%d)",dx);
     rot=1;
     app_init(&app,&io);
+    app.ptr=1;
     step_ms(2000);
     app_learn_axis(&app,now);
     step_ms(500);
@@ -560,7 +612,6 @@ static void test_pointer(void)
     app_toggle_pause(&app,now);
     rot=0;gb[0]=gb[1]=gb[2]=0;
 }
-
 static void test_link(void)
 {
     printf("link\n");
@@ -591,7 +642,11 @@ int main(void)
     test_cursor();
     test_scroll();
     test_pause();
+    app.eye.tm=1;
+    test_timed();
+    test_tdrag();
     test_optical();
+    app.eye.tm=0;
     test_calibration();
     test_relearn();
     test_one_eye();

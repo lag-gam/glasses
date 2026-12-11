@@ -106,42 +106,79 @@ static void update_channel(eye_ch_t *c,uint16_t raw,uint32_t now)
     c->closed_level=c->open_level+c->span;
     c->frac=c->span!=0.0f?(v-c->open_level)/c->span:0.0f;
 }
-eye_event_t eye_process(eye_t *e,uint16_t left,uint16_t right,uint32_t now)
+static eye_event_t winks(eye_t *e,uint32_t now)
 {
-    update_channel(&e->ch[EYE_L],left,now);
-    update_channel(&e->ch[EYE_R],right,now);
+    int l=e->ch[EYE_L].closed,r=e->ch[EYE_R].closed;
+    if(!e->in_episode){
+        if(!l&&!r)return EYE_EV_NONE;
+        e->in_episode=1;
+        e->fired=e->both_seen=e->synced=e->mask=0;
+        e->ep_start_ms=now;
+    }
+    e->mask|=(uint8_t)(l|(r<<1));
+    if(l&&r&&!e->both_seen){
+        e->both_seen=1;
+        e->both_start_ms=now;
+        e->synced=now-e->ep_start_ms<=BLINK_SYNC_MS;
+    }
+    uint32_t dur=now-e->ep_start_ms;
+    if(!l&&!r){
+        e->in_episode=0;
+        if(e->fired||!e->both_seen||!e->synced||dur>BLINK_MAX_MS)return EYE_EV_NONE;
+        if(e->seq<4)e->seq++;
+        e->seq_ms=now;
+        return EYE_EV_BLINK;
+    }
+    if(e->fired)return EYE_EV_NONE;
+    if(e->both_seen){
+        if(!e->synced||!l||!r||now-e->both_start_ms<DRAG_HOLD_MS)return EYE_EV_NONE;
+        e->fired=1;
+        e->seq=0;
+        return EYE_EV_BOTH_HOLD;
+    }
+    if(e->mask==3u)return EYE_EV_NONE;
+    if(dur>WINK_MAX_MS){e->fired=1;return EYE_EV_NONE;}
+    if(dur<WINK_MIN_MS)return EYE_EV_NONE;
+    e->fired=1;
+    e->seq=0;
+    return l?EYE_EV_WINK_LEFT:EYE_EV_WINK_RIGHT;
+}
+static eye_event_t timed(eye_t *e,uint32_t now)
+{
     int c=e->ch[EYE_L].closed||e->ch[EYE_R].closed;
     if(!e->in_episode){
-        if(c){
-            e->in_episode=1;
-            e->fired=0;
-            e->ep_start_ms=now;
-        }else if(e->seq&&now-e->seq_ms>MULTI_BLINK_GAP_MS){
-            uint8_t n=e->seq;
-            e->seq=0;
-            if(n==2)return EYE_EV_BLINK2;
-            if(n==3)return EYE_EV_BLINK3;
-        }
+        if(!c)return EYE_EV_NONE;
+        e->in_episode=1;
+        e->fired=0;
+        e->ep_start_ms=now;
         return EYE_EV_NONE;
     }
     uint32_t dur=now-e->ep_start_ms;
     if(!c){
-        eye_event_t ev=EYE_EV_NONE;
         e->in_episode=0;
         if(e->fired==0){
-            ev=EYE_EV_BLINK;
             if(e->seq<4)e->seq++;
             e->seq_ms=now;
-            return ev;
+            return EYE_EV_BLINK;
         }
         e->seq=0;
-        if(e->fired==1)ev=EYE_EV_WINK_LEFT;
-        if(e->fired==2)ev=EYE_EV_WINK_RIGHT;
-        return ev;
+        return e->fired==1?EYE_EV_WINK_LEFT:e->fired==2?EYE_EV_WINK_RIGHT:EYE_EV_NONE;
     }
     if(e->fired==0&&dur>=LCLICK_MS){e->fired=1;return EYE_EV_ARM_LEFT;}
     if(e->fired==1&&dur>=RCLICK_MS){e->fired=2;return EYE_EV_ARM_RIGHT;}
-    if(e->fired==2&&dur>=DRAG_HOLD_MS){e->fired=3;return EYE_EV_BOTH_HOLD;}
+    if(e->fired==2&&dur>=TDRAG_MS){e->fired=3;return EYE_EV_BOTH_HOLD;}
     if(e->fired==3&&dur>=SLEEP_HOLD_MS){e->fired=4;return EYE_EV_BOTH_LONG;}
     return EYE_EV_NONE;
+}
+eye_event_t eye_process(eye_t *e,uint16_t left,uint16_t right,uint32_t now)
+{
+    update_channel(&e->ch[EYE_L],left,now);
+    update_channel(&e->ch[EYE_R],right,now);
+    if(!e->in_episode&&!e->ch[EYE_L].closed&&!e->ch[EYE_R].closed&&e->seq&&now-e->seq_ms>MULTI_BLINK_GAP_MS){
+        uint8_t n=e->seq;
+        e->seq=0;
+        if(n==2)return EYE_EV_BLINK2;
+        if(n==3)return EYE_EV_BLINK3;
+    }
+    return e->tm?timed(e,now):winks(e,now);
 }
