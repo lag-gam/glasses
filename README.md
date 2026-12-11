@@ -18,7 +18,19 @@ Defaults live in `firmware/stm32/app/config.h`.
 | Head shake, or a short press of B1 | Pause or resume. |
 | Hold B1 for 1.2 s, or type `c` | Calibrate. 2 s eyes open looking ahead, then 2 s eyes closed. |
 
-The cursor freezes while an eye is closed and for 300 ms after a fast head movement, so a click or a nod does not drag the pointer. The first 0.5 s of IMU data at boot becomes a temporary neutral pose. Eye clicks need a real calibration, and that calibration is kept in RAM only.
+The cursor freezes while an eye is closed and for 300 ms after a fast head movement, so a click or a nod does not drag the pointer. The first 0.5 s of IMU data at boot becomes a temporary neutral pose. A wink or drag is ignored if the head turned faster than 30°/s during it, because that is usually the frame shifting on the face.
+
+Eye closures are detected as a pulse away from each eye's resting level, in either direction. Each sensor is handled on its own. Its resting level is followed with a time constant of about 0.3 s and its noise is measured while the eye is open. A pulse starts when the signal leaves the resting level by four times the noise, and at least 6 counts, and ends when it falls back to half of its own peak. A pulse counts as a closure when it reaches 60% of the eye's blink size within 150 ms. Button calibration sets that size from the open and closed levels and it then stays fixed until the next power-up. Before calibration the size is learned from blinks: the last six pulse heights are kept and the second largest is used. A beep marks the moment an eye has seen two pulses. A closure that lasts over 4 s is treated as the sensor having moved, and the resting level is reset.
+
+## Optional controls
+
+These are off at power-up and are switched from the console.
+
+| Key | Control |
+|---|---|
+| `k` | Timed clicks in place of winks, for when one eye sensor is weak. Either sensor seeing a closure counts. Closed 350 to 900 ms is a left click, 900 ms to 1.8 s is a right click, both sent when the eyes open, and 1.8 s toggles drag. A beep at 350 ms and a lower one at 900 ms mark the steps. |
+| `t` | Pointer mode in place of tilt. The cursor follows head rotation from the gyro and stops when the head stops, at 6 to 40 px per degree. Left and right are measured around gravity. Up and down use the axis in `PTR_LEFT_X/Y/Z`; type `n` and look up once to learn it, or `y` to flip it. Gyro bias is re-estimated whenever the IMU is still for a second. |
+| `o` | Double blink for a double click and triple blink to recenter the neutral pose. With timed clicks on, eyes closed 3.2 s also pauses or resumes. |
 
 ## Layout
 
@@ -65,7 +77,7 @@ Blue overrides every other color, including calibration yellow. Pair first, then
 make -C test
 ```
 
-The tests cover blinks (including a staggered one), winks, twitches, drag, the speed curve, the dead zone, double nod and scroll direction, shake pause, button pause, calibration when the sensor rises on closure, a failed calibration, the link-timeout LED, and protocol framing with corrupted bytes. All 39 checks pass.
+The tests cover blinks (including a staggered one), winks, twitches, drag, the speed curve, the dead zone, double nod and scroll direction, shake pause, button pause, calibration when the sensor rises on closure, a failed calibration, the link-timeout LED, and protocol framing with corrupted bytes. They also cover the optional controls: timed clicks and their cue beeps, the multi-blink extras, learning blink size from small and large signals, a single working sensor, drift, closures during head movement, and pointer mode on a tilted, biased and re-mounted IMU. All 89 checks pass.
 
 ## Build the STM32 firmware
 
@@ -101,6 +113,13 @@ Plug CN1 into a laptop and open the ST-LINK serial port at 115200 8N1.
 | `p` | pause / resume |
 | `c` | calibrate |
 | `m` | toggle cursor / scroll mode |
+| `z` | recenter the neutral head pose (tilt mode) |
+| `t` | toggle tilt / pointer mode |
+| `n` | learn the up/down axis: press, then look up once |
+| `y` | flip up/down |
+| `e` | 200 Hz eye stream: `E,left,right` |
+| `k` | toggle wink / timed clicks |
+| `o` | switch the multi-blink and long-close gestures on or off |
 | `b` | test beep |
 
 Angles in the CSV are tenths of a degree. `closeL` and `closeR` are percent closed: 0 is the calibrated open level and 100 is closed. The classifier calls an eye closed above 60 and open again below 40.

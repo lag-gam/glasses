@@ -1,26 +1,16 @@
 APP    = ../firmware/stm32/app
 SHARED = ../shared
-CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 -g -I$(APP) -I$(SHARED)
+CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 -g -I$(APP) -I$(SHARED) -DPTR_LEFT_X=0.0f -DPTR_LEFT_Y=1.0f -DPTR_LEFT_Z=0.0f
 
 SRC = test_app.c $(APP)/app.c $(APP)/eye.c $(APP)/head.c $(SHARED)/proto.c
-DEPS = $(SRC) $(wildcard $(APP)/*.h) $(SHARED)/proto.h
 
-# Every gesture set is tested, whatever GESTURES is set to in config.h.
-run: test_clicks test_dragdrop test_app
-	./test_clicks
-	./test_dragdrop
+run: test_app
 	./test_app
 
-test_clicks: $(DEPS)
-	$(CC) $(CFLAGS) -DGESTURES=0 -o $@ $(SRC) -lm
-
-test_dragdrop: $(DEPS)
-	$(CC) $(CFLAGS) -DGESTURES=1 -o $@ $(SRC) -lm
-
-test_app: $(DEPS)
-	$(CC) $(CFLAGS) -DGESTURES=2 -o $@ $(SRC) -lm
+test_app: $(SRC) $(wildcard $(APP)/*.h) $(SHARED)/proto.h
+	$(CC) $(CFLAGS) -o $@ $(SRC) -lm
 
 clean:
-	rm -rf test_app test_clicks test_dragdrop *.dSYM
+	rm -f test_app
 
 .PHONY: run clean

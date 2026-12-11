@@ -23,19 +23,14 @@ typedef enum {
     EYE_EV_WINK_RIGHT,
     EYE_EV_BOTH_HOLD,
     EYE_EV_BLINK,
+    EYE_EV_BLINK2,
+    EYE_EV_BLINK3,
+    EYE_EV_BOTH_LONG,
+    EYE_EV_ARM_LEFT,
+    EYE_EV_ARM_RIGHT,
 } eye_event_t;
 
 enum { EYE_L = 0, EYE_R = 1 };
-
-/* Why an episode ended without an event (blinks are not misses). */
-typedef enum {
-    EYE_MISS_NONE = 0,
-    EYE_MISS_WINK_SHORT,     /* one eye closed, but under WINK_MIN_MS */
-    EYE_MISS_WINK_LONG,      /* one eye closed over WINK_MAX_MS */
-    EYE_MISS_TOOK_TURNS,     /* each eye closed, never both at once */
-    EYE_MISS_NOT_TOGETHER,   /* both closed, but not within BLINK_SYNC_MS */
-    EYE_MISS_HOLD_SHORT,     /* both closed together, opened before DRAG_HOLD_MS */
-} eye_miss_t;
 
 typedef struct {
     float    open_level;     /* ADC counts with eye open (tracked slowly) */
@@ -44,6 +39,12 @@ typedef struct {
     uint8_t  closed;         /* debounced state */
     uint8_t  pending;        /* samples the raw state has disagreed with 'closed' */
     uint32_t changed_ms;     /* time of last debounced change */
+    uint8_t  lrn;
+    int8_t   in,skip;
+    float    pk,nz,thr,pv,span;
+    float    rg[6];
+    uint8_t  ri,rn;
+    uint32_t x0,ref_ms,skip_ms,fol_ms;
 } eye_ch_t;
 
 typedef struct {
@@ -53,13 +54,10 @@ typedef struct {
     uint8_t  both_seen;      /* both eyes have been closed at once */
     uint8_t  synced;         /* ...and they closed within BLINK_SYNC_MS */
     uint8_t  mask;           /* bit0 left, bit1 right: eyes closed at any point this episode */
-    uint8_t  need_open;      /* after a reset, ignore closures until both eyes read open */
     uint32_t ep_start_ms;
     uint32_t both_start_ms;
-    /* diagnostics for the episode that just fired or ended */
-    uint8_t  miss;           /* eye_miss_t, set when an episode ends with no event */
-    uint32_t ep_ms;          /* how long the episode has lasted */
-    float    peak[2];        /* highest closure fraction of each eye this episode */
+    uint8_t  seq,tm;
+    uint32_t seq_ms;
 } eye_t;
 
 void        eye_init(eye_t *e);
@@ -71,10 +69,11 @@ int         eye_set_levels(eye_t *e, int ch, float open_level, float closed_leve
 eye_event_t eye_process(eye_t *e, uint16_t left, uint16_t right, uint32_t now_ms);
 
 static inline int eye_any_closed(const eye_t *e) { return e->ch[0].closed || e->ch[1].closed; }
+static inline int eye_ready(const eye_t *e){return e->ch[0].lrn>=2||e->ch[1].lrn>=2;}
+static inline int eye_both(const eye_t *e){return e->ch[0].lrn>=2&&e->ch[1].lrn>=2;}
+static inline void eye_mute(eye_t *e){e->in_episode=1;e->fired=4;e->seq=0;}
 
 /* Clear episode state, e.g. after calibration. */
 void        eye_reset_episode(eye_t *e);
-
-const char *eye_miss_name(int miss);
 
 #endif

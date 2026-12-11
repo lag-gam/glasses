@@ -12,6 +12,10 @@ static const float map_sign[3] = { AXIS_FWD_SIGN, AXIS_LEFT_SIGN, AXIS_UP_SIGN }
 void head_init(head_t *h)
 {
     memset(h, 0, sizeof(*h));
+    h->gain=1.0f;
+    h->left[0]=PTR_LEFT_X;
+    h->left[1]=PTR_LEFT_Y;
+    h->left[2]=PTR_LEFT_Z;
 }
 
 int head_axis_mapping_ok(void)
@@ -55,11 +59,82 @@ void head_set_neutral(head_t *h, float pitch_deg, float roll_deg, const float bi
     head_clear_motion(h);
 }
 
+void head_recenter(head_t *h)
+{
+    h->neutral_pitch=h->pitch;
+    h->neutral_roll=h->roll;
+    head_clear_motion(h);
+}
 void head_clear_motion(head_t *h)
 {
     h->acc_x = h->acc_y = h->acc_wheel = h->acc_pan = 0.0f;
 }
 
+static float dot3(const float *a,const float *b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+void head_learn_start(head_t *h,uint32_t now)
+{
+    h->lrn=1;
+    h->lrn_ms=now;
+}
+static head_event_t ptr_update(head_t *h,const float *g,float dt,uint32_t now)
+{
+    head_event_t ev=HEAD_EV_NONE;
+    float u[3],l[3],w[3],n,d;
+    int st=1;
+    for(int i=0;i<3;i++){
+        h->up[i]+=(h->acc_head[i]-h->up[i])*PTR_UP_ALPHA;
+        h->gm[i]+=(g[i]-h->gm[i])*0.05f;
+        if(fabsf(g[i]-h->gm[i])>PTR_STILL_DPS)st=0;
+    }
+    if(!st)h->still=0;
+    else if(h->still<255)h->still++;
+    if(h->still>=PTR_STILL_N)for(int i=0;i<3;i++){
+        h->gyro_bias[i]+=(h->gm[i]-h->gyro_bias[i])*PTR_BIAS_ALPHA;
+        h->rate[i]=g[i]-h->gyro_bias[i];
+    }
+    n=sqrtf(dot3(h->up,h->up));
+    if(n<0.3f){h->yr=h->pr=0;return ev;}
+    for(int i=0;i<3;i++)u[i]=h->up[i]/n;
+    d=dot3(h->rate,u);
+    for(int i=0;i<3;i++)w[i]=h->rate[i]-d*u[i];
+    h->yr+=(d-h->yr)*PTR_SMOOTH;
+    if(h->lrn==1){
+        if(sqrtf(dot3(w,w))>PTR_LEARN_DPS){
+            h->lrn=2;
+            h->lrn_ms=now;
+            h->lv[0]=h->lv[1]=h->lv[2]=0;
+        }else if(now-h->lrn_ms>PTR_LEARN_TIMEOUT_MS){
+            h->lrn=0;
+            ev=HEAD_EV_AXIS_FAIL;
+        }
+    }
+    if(h->lrn==2){
+        for(int i=0;i<3;i++)h->lv[i]+=w[i]*dt;
+        if(now-h->lrn_ms>=PTR_LEARN_MS){
+            n=sqrtf(dot3(h->lv,h->lv));
+            h->lrn=0;
+            ev=HEAD_EV_AXIS_FAIL;
+            if(n>3.0f){
+                for(int i=0;i<3;i++)h->left[i]=-h->lv[i]/n;
+                ev=HEAD_EV_AXIS_OK;
+            }
+        }
+    }
+    d=dot3(h->left,u);
+    for(int i=0;i<3;i++)l[i]=h->left[i]-d*u[i];
+    n=sqrtf(dot3(l,l));
+    h->pr+=((n>0.2f?dot3(w,l)/n:0.0f)-h->pr)*PTR_SMOOTH;
+    return ev;
+}
+static float ptr_curve(float w)
+{
+    float m=fabsf(w)-PTR_DEAD_DPS;
+    if(m<=0.0f)return 0.0f;
+    float k=m/PTR_ACCEL_DPS;
+    if(k>1.0f)k=1.0f;
+    m*=PTR_GAIN_MIN+(PTR_GAIN_MAX-PTR_GAIN_MIN)*k;
+    return w<0?-m:m;
+}
 /* ---------- swing detector ---------- */
 
 static void swing_push(swing_t *w, int8_t sign, uint32_t now)
@@ -124,6 +199,7 @@ head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t no
     float ar = head_accel_roll(h->acc_head);
 
     if (!h->init) {
+        for(int i=0;i<3;i++){h->up[i]=h->acc_head[i];h->gm[i]=gyr[i];}
         h->pitch = ap;
         h->roll = ar;
         h->init = 1;
@@ -133,8 +209,10 @@ head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t no
         h->roll  = a * (h->roll  + h->rate[0] * dt) + (1.0f - a) * ar;
     }
 
-    int new_nod = swing_update(&h->nod, h->rate[1], now);
-    int new_shake = swing_update(&h->shake, h->rate[2], now);
+    head_event_t pe=ptr_update(h,gyr,dt,now);
+    if(pe!=HEAD_EV_NONE)return pe;
+    int new_nod=swing_update(&h->nod,h->ptr?h->pr:h->rate[1],now);
+    int new_shake=swing_update(&h->shake,h->ptr?h->yr:h->rate[2],now);
     if (h->nod.active || h->shake.active)
         h->last_swing_ms = now;
 
@@ -202,8 +280,8 @@ static int8_t take(float *acc, float add)
 void head_motion(head_t *h, float dt, int scroll_mode,
                  int8_t *dx, int8_t *dy, int8_t *wheel, int8_t *pan)
 {
-    float sp = speed_curve(head_rel_pitch(h));   /* chin down  -> + */
-    float sr = speed_curve(head_rel_roll(h));    /* right ear down -> + */
+    float sp=speed_curve(head_rel_pitch(h))*h->gain;
+    float sr=speed_curve(head_rel_roll(h))*h->gain;
 
     *dx = *dy = *wheel = *pan = 0;
     if (!scroll_mode) {
@@ -215,5 +293,19 @@ void head_motion(head_t *h, float dt, int scroll_mode,
         *wheel = take(&h->acc_wheel, -sp * SCROLL_MAX_NOTCH_PER_S * dt);
         *pan   = take(&h->acc_pan,    sr * SCROLL_MAX_NOTCH_PER_S * dt);
         h->acc_x = h->acc_y = 0.0f;
+    }
+}
+void head_point(head_t *h,float dt,int scroll_mode,int8_t *dx,int8_t *dy,int8_t *wheel,int8_t *pan)
+{
+    *dx=*dy=*wheel=*pan=0;
+    if(!scroll_mode){
+        *dx=take(&h->acc_x,-ptr_curve(h->yr)*h->gain*dt);
+        *dy=take(&h->acc_y,ptr_curve(h->pr)*h->gain*dt);
+        h->acc_wheel=h->acc_pan=0.0f;
+    }else{
+        float y=fabsf(h->yr)>PTR_DEAD_DPS?h->yr:0.0f,p=fabsf(h->pr)>PTR_DEAD_DPS?h->pr:0.0f;
+        *wheel=take(&h->acc_wheel,-p*PTR_SCROLL_NOTCH_PER_DEG*h->gain*dt);
+        *pan=take(&h->acc_pan,-y*PTR_SCROLL_NOTCH_PER_DEG*h->gain*dt);
+        h->acc_x=h->acc_y=0.0f;
     }
 }

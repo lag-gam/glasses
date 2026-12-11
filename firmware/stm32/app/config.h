@@ -5,24 +5,6 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-/* ---------- which gestures are on ----------
- * GESTURES 0  clicks only: winks click, nothing else. For A/B tests of
- *             eye-sensor placement.
- * GESTURES 1  drag and drop: head tilt moves the cursor, winks click, both
- *             eyes held picks up and drops. Scroll and shake-pause are off so
- *             a stray nod or shake can't change mode mid-drag.
- * GESTURES 2  everything: adds double-nod scroll mode and shake to pause.
- * The B1 button and the console still pause and calibrate in every set.
- * Override on the command line: make GESTURES=0
- */
-#ifndef GESTURES
-#define GESTURES               1
-#endif
-#define ENABLE_CURSOR          (GESTURES >= 1)  /* head tilt moves the cursor */
-#define ENABLE_DRAG            (GESTURES >= 1)  /* both eyes held toggles drag */
-#define ENABLE_SCROLL_MODE     (GESTURES >= 2)  /* double nod toggles scroll */
-#define ENABLE_SHAKE_PAUSE     (GESTURES >= 2)  /* head shake pauses */
-
 /* ---------- sample rates (must match board.c timer setup) ---------- */
 #define IMU_RATE_HZ            100
 #define EYE_RATE_HZ            200
@@ -62,6 +44,25 @@
 #define CURSOR_HOLD_AFTER_GESTURE_MS 300   /* freeze cursor while nodding/shaking */
 #define CURSOR_HOLD_DURING_WINK      1     /* freeze cursor while an eye is closed */
 
+#define PTR_MODE 0
+#define PTR_DEAD_DPS 1.5f
+#define PTR_GAIN_MIN 6.0f
+#define PTR_GAIN_MAX 40.0f
+#define PTR_ACCEL_DPS 80.0f
+#define PTR_SMOOTH 0.5f
+#define PTR_UP_ALPHA 0.02f
+#define PTR_STILL_DPS 1.5f
+#define PTR_STILL_N 100
+#define PTR_BIAS_ALPHA 0.02f
+#define PTR_LEARN_DPS 25.0f
+#define PTR_LEARN_MS 250
+#define PTR_LEARN_TIMEOUT_MS 5000
+#define PTR_SCROLL_NOTCH_PER_DEG 0.4f
+#ifndef PTR_LEFT_X
+#define PTR_LEFT_X (-0.41f)
+#define PTR_LEFT_Y 0.09f
+#define PTR_LEFT_Z 0.90f
+#endif
 /* ---------- nod / shake (gyro) ---------- */
 #define SWING_THRESH_DPS       90.0f       /* a fast head movement */
 #define SWING_RELEASE_DPS      30.0f
@@ -75,20 +76,38 @@
 #define EYE_CLOSE_FRAC         0.60f       /* closure fraction to call "closed" */
 #define EYE_OPEN_FRAC          0.40f       /* closure fraction to call "open" (hysteresis) */
 #define EYE_DEBOUNCE_SAMPLES   2           /* 10 ms at 200 Hz */
-#define EYE_BASELINE_SHIFT     9           /* open-level tracking, tau ~ 2.5 s */
-#define EYE_MIN_SPAN_COUNTS    30          /* open/closed gap floor, in counts */
-#define EYE_MIN_SNR            6.0f        /* and the gap must be this many times the noise */
-#define EYE_PINNED_LOW         300         /* reading below this: sensor touching or too close */
-#define EYE_PINNED_HIGH        3900        /* reading above this: sensor sees nothing */
+#define EYE_BASELINE_SHIFT 6
+#define EYE_MIN_SPAN_COUNTS    120         /* open/closed gap below this = bad calibration */
 
 #define BLINK_SYNC_MS          80          /* both eyes closing within this = blink candidate */
 #define BLINK_MAX_MS           250         /* blinks shorter than this are ignored */
 #define WINK_MIN_MS            180         /* one eye closed this long, other open = wink */
 #define WINK_MAX_MS            1500        /* longer = rubbing eye, cancel */
 #define DRAG_HOLD_MS           600         /* both closed this long = drag toggle */
+#define MULTI_BLINK_GAP_MS 250
+#define EYE_REBASE_MS 1500
+#define EYE_STUCK_MS 4000
+#define EYE_LEARN_MIN_MS 30
+#define EYE_LEARN_MAX_MS 600
+#define EYE_DELTA_MIN 6.0f
+#define EYE_DELTA_K 4.0f
+#define EYE_NOISE_INIT 2.0f
+#define EYE_RISE_MS 150
+#define EYE_SKIP_MS 10000
+#define EYE_FOLLOW_MS 500
+#define EYE_RING 6
+#define EYE_END_FRAC 0.5f
+#define EYE_REFRACT_MS 100
+#define LCLICK_MS 350
+#define RCLICK_MS 900
+#define CLICK_STILL_DPS 30.0f
+#define CLICK_STILL_MS 100
+#define TDRAG_MS 1800
+#define SLEEP_HOLD_MS 3200
 
 /* ---------- clicks ---------- */
 #define CLICK_PRESS_MS         40          /* button-down time for a click */
+#define DBL_CLICK_GAP_MS 60
 
 /* ---------- user button ---------- */
 #define BUTTON_DEBOUNCE_MS     30
@@ -98,8 +117,6 @@
 #define CAL_OPEN_MS            2000        /* eyes open, look straight ahead */
 #define CAL_CLOSED_MS          2000        /* eyes closed */
 #define CAL_SETTLE_MS          400         /* ignore this much after each beep */
-#define CAL_STEP_SAMPLE_MS     1000        /* step calibration: measure this long per key press */
-#define CAL_STEP_TIMEOUT_MS    60000       /* step calibration: give up waiting for a key */
 
 /* ---------- link ---------- */
 #define LINK_TIMEOUT_MS        1500        /* no LINK packet for this long = not linked */

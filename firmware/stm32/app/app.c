@@ -2,8 +2,6 @@
 #include "config.h"
 #include "proto.h"
 
-#include <math.h>
-#include <stdio.h>
 #include <string.h>
 
 #define AUTO_NEUTRAL_SAMPLES 50      /* 0.5 s at boot */
@@ -20,6 +18,7 @@
 #define TONE_CAL_CLOSE  1000
 #define TONE_CAL_OK     2800
 #define TONE_CAL_FAIL    400
+#define TONE_CENTER 2200
 
 static void say(app_t *a, const char *m)
 {
@@ -50,6 +49,7 @@ static void release_all(app_t *a)
     a->dragging = 0;
     a->left_release_ms = 0;
     a->right_release_ms = 0;
+    a->reclick_ms=0;
     send_buttons(a, 0);
     head_clear_motion(&a->head);
 }
@@ -63,6 +63,8 @@ void app_init(app_t *a, const app_io_t *io)
     eye_init(&a->eye);
     head_init(&a->head);
     a->gate = GATE_ARMED;
+    a->opt=0;
+    a->ptr=PTR_MODE;
     cal_clear(&a->cal_open);
 }
 
@@ -97,103 +99,46 @@ void app_toggle_pause(app_t *a, uint32_t now)
     }
 }
 
-static void begin_calibration(app_t *a, uint32_t now, int stepped)
+void app_recenter(app_t *a)
+{
+    if(a->gate!=GATE_ARMED)return;
+    head_recenter(&a->head);
+    a->io->beep(TONE_CENTER,60);
+    say(a,"recentered");
+}
+void app_learn_axis(app_t *a,uint32_t now)
+{
+    if(a->gate!=GATE_ARMED)return;
+    head_learn_start(&a->head,now);
+    a->io->beep(TONE_CAL_STEP,120);
+    say(a,"axis: look up once, now");
+}
+void app_start_calibration(app_t *a, uint32_t now)
 {
     release_all(a);
     a->gate = GATE_CALIBRATING;
-    a->cal_stepped = (uint8_t)stepped;
-    a->cal_phase = stepped ? CAL_WAIT_OPEN : CAL_OPEN;
+    a->cal_phase = CAL_OPEN;
     a->cal_phase_start_ms = now;
     cal_clear(&a->cal_open);
     cal_clear(&a->cal_closed);
     a->io->beep(TONE_CAL_STEP, 120);
-}
-
-void app_start_calibration(app_t *a, uint32_t now)
-{
-    begin_calibration(a, now, 0);
     say(a, "cal: eyes open, look straight ahead");
-}
-
-/* Key-driven calibration, one press per step:
- *   1st press: start; keep eyes open and look ahead
- *   2nd press: measure open for CAL_STEP_SAMPLE_MS (beep when done)
- *   3rd press: close both eyes, then press; measure closed (beep when done) */
-void app_cal_step(app_t *a, uint32_t now)
-{
-    if (a->gate != GATE_CALIBRATING) {
-        begin_calibration(a, now, 1);
-        say(a, "cal: eyes OPEN, look straight ahead, press SPACE");
-        return;
-    }
-    if (!a->cal_stepped)
-        return;
-    if (a->cal_phase == CAL_WAIT_OPEN) {
-        a->cal_phase = CAL_OPEN;
-        a->cal_phase_start_ms = now;
-        say(a, "cal: measuring open...");
-    } else if (a->cal_phase == CAL_WAIT_CLOSED) {
-        a->cal_phase = CAL_CLOSED;
-        a->cal_phase_start_ms = now;
-        say(a, "cal: measuring closed, keep them shut until the beep...");
-    }
-    /* presses while measuring are ignored */
-}
-
-void app_cal_cancel(app_t *a, uint32_t now)
-{
-    (void)now;
-    if (a->gate != GATE_CALIBRATING)
-        return;
-    a->gate = GATE_ARMED;
-    a->cal_stepped = 0;
-    eye_reset_episode(&a->eye);
-    a->io->beep(TONE_CAL_FAIL, 200);
-    say(a, "cal: cancelled, kept old calibration");
-}
-
-static float cal_mean(const cal_accum_t *c, int ch)
-{
-    return c->n_eye ? c->sum_eye[ch] / (float)c->n_eye : 0.0f;
-}
-
-static float cal_std(const cal_accum_t *c, int ch)
-{
-    if (c->n_eye < 2)
-        return 0.0f;
-    float m = cal_mean(c, ch);
-    float v = c->sum_sq_eye[ch] / (float)c->n_eye - m * m;
-    return v > 0.0f ? sqrtf(v) : 0.0f;
-}
-
-/* Smallest open/closed gap we trust for one eye: a fixed floor, or
- * EYE_MIN_SNR times the larger of its open and closed noise. */
-static float cal_needed_gap(const cal_accum_t *o, const cal_accum_t *c, int ch)
-{
-    float n = fmaxf(cal_std(o, ch), cal_std(c, ch));
-    return fmaxf((float)EYE_MIN_SPAN_COUNTS, EYE_MIN_SNR * n);
 }
 
 static void finish_calibration(app_t *a)
 {
     cal_accum_t *o = &a->cal_open, *c = &a->cal_closed;
-    int have = o->n_eye > 0 && c->n_eye > 0;
-    int pass[2] = { 0, 0 };
-    float open[2], closed[2], gap[2], need[2];
+    int ok = o->n_eye > 0 && c->n_eye > 0 && o->n_imu > 0;
+    float open_l = 0, open_r = 0, closed_l = 0, closed_r = 0;
 
-    for (int ch = 0; ch < 2; ch++) {
-        open[ch]   = cal_mean(o, ch);
-        closed[ch] = cal_mean(c, ch);
-        gap[ch]    = open[ch] - closed[ch];
-        need[ch]   = cal_needed_gap(o, c, ch);
-        pass[ch]   = have && fabsf(gap[ch]) >= need[ch];
-    }
-
-    int ok = have && o->n_imu > 0 && pass[EYE_L] && pass[EYE_R];
     if (ok) {
+        open_l   = o->sum_eye[EYE_L] / (float)o->n_eye;
+        open_r   = o->sum_eye[EYE_R] / (float)o->n_eye;
+        closed_l = c->sum_eye[EYE_L] / (float)c->n_eye;
+        closed_r = c->sum_eye[EYE_R] / (float)c->n_eye;
         eye_t trial = a->eye;      /* only commit if both eyes pass */
-        ok = eye_set_levels(&trial, EYE_L, open[EYE_L], closed[EYE_L]) &&
-             eye_set_levels(&trial, EYE_R, open[EYE_R], closed[EYE_R]);
+        ok = eye_set_levels(&trial, EYE_L, open_l, closed_l) &&
+             eye_set_levels(&trial, EYE_R, open_r, closed_r);
         if (ok)
             a->eye = trial;
     }
@@ -207,40 +152,16 @@ static void finish_calibration(app_t *a)
         head_set_neutral(&a->head, head_accel_pitch(acc), head_accel_roll(acc), bias);
     }
 
-    if (have) {
-        char m[128];
-        for (int ch = 0; ch < 2; ch++) {
-            snprintf(m, sizeof m, "cal: %s open=%d closed=%d gap=%d noise=%d need=%d  %s",
-                     ch == EYE_L ? "L" : "R", (int)open[ch], (int)closed[ch], (int)gap[ch],
-                     (int)fmaxf(cal_std(o, ch), cal_std(c, ch)), (int)need[ch],
-                     pass[ch] ? "ok" : "TOO SMALL");
-            say(a, m);
-            const char *eye = ch == EYE_L ? "L" : "R";
-            if (open[ch] < EYE_PINNED_LOW && closed[ch] < EYE_PINNED_LOW) {
-                snprintf(m, sizeof m, "cal: %s reads near 0 open and closed: sensor is touching skin or too close, back it off", eye);
-                say(a, m);
-            } else if (open[ch] > EYE_PINNED_HIGH && closed[ch] > EYE_PINNED_HIGH) {
-                snprintf(m, sizeof m, "cal: %s reads near max open and closed: sensor sees nothing, aim it closer at the eye", eye);
-                say(a, m);
-            }
-        }
-    }
-
     eye_reset_episode(&a->eye);
-    a->gate = ok ? GATE_ARMED : GATE_PAUSED;    /* don't click on levels that just failed */
-    a->cal_stepped = 0;
+    a->gate = GATE_ARMED;
     if (ok) {
+        a->rdy=1;
         a->calibrated = 1;
         a->io->beep(TONE_CAL_OK, 250);
         say(a, "cal: done");
     } else {
         a->io->beep(TONE_CAL_FAIL, 700);
-        if (!pass[EYE_L] && !pass[EYE_R])
-            say(a, "cal: neither eye changed enough, kept old eye calibration");
-        else
-            say(a, pass[EYE_L] ? "cal: RIGHT eye changed too little, kept old eye calibration"
-                               : "cal: LEFT eye changed too little, kept old eye calibration");
-        say(a, "cal: paused so nothing clicks; press p to arm with the old calibration");
+        say(a, "cal: eye levels too close, kept old eye calibration (head pose updated)");
     }
 }
 
@@ -275,7 +196,9 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
     }
     a->last_imu_ms = now;
 
+    a->head.ptr=a->ptr;
     head_event_t ev = head_update(&a->head, s, dt, now);
+    for(int i=0;i<3;i++)if(a->head.rate[i]>CLICK_STILL_DPS||a->head.rate[i]<-CLICK_STILL_DPS)a->move_ms=now;
 
     /* Boot: take the first half second as neutral until the user calibrates. */
     if (!a->calibrated && a->cal_open.n_imu < AUTO_NEUTRAL_SAMPLES && a->gate != GATE_CALIBRATING) {
@@ -310,10 +233,13 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         return;
     }
 
+    if(ev==HEAD_EV_AXIS_OK||ev==HEAD_EV_AXIS_FAIL){
+        a->io->beep(ev==HEAD_EV_AXIS_OK?TONE_CAL_OK:TONE_CAL_FAIL,200);
+        say(a,ev==HEAD_EV_AXIS_OK?"axis: up/down learned":"axis: no movement seen, kept old axis");
+        return;
+    }
     if (ev == HEAD_EV_SHAKE) {
-#if ENABLE_SHAKE_PAUSE
         app_toggle_pause(a, now);
-#endif
         return;
     }
 
@@ -321,9 +247,6 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         return;
 
     if (ev == HEAD_EV_DOUBLE_NOD) {
-#if !ENABLE_SCROLL_MODE
-        return;
-#endif
         a->scroll_mode ^= 1u;
         head_clear_motion(&a->head);
         a->io->beep(TONE_MODE, a->scroll_mode ? 200 : 80);
@@ -331,12 +254,8 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         return;
     }
 
-#if !ENABLE_CURSOR
-    head_clear_motion(&a->head);
-    return;
-#endif
     int8_t dx, dy, wheel, pan;
-    int hold = head_gesture_busy(&a->head, now);
+    int hold=a->ptr?a->head.lrn!=0:head_gesture_busy(&a->head,now);
 #if CURSOR_HOLD_DURING_WINK
     hold = hold || eye_any_closed(&a->eye);
 #endif
@@ -344,29 +263,10 @@ void app_on_imu(app_t *a, const imu_sample_t *s, uint32_t now)
         head_clear_motion(&a->head);
         return;
     }
-    head_motion(&a->head, dt, a->scroll_mode, &dx, &dy, &wheel, &pan);
+    if(a->ptr)head_point(&a->head,dt,a->scroll_mode,&dx,&dy,&wheel,&pan);
+    else head_motion(&a->head,dt,a->scroll_mode,&dx,&dy,&wheel,&pan);
     if (dx || dy || wheel || pan)
         a->io->send_mouse(a->buttons, dx, dy, wheel, pan);
-}
-
-/* One line per eye episode, so a test can see what was detected and why a
- * gesture missed: "eye: wink L 240ms peak L=95 R=32". */
-static void log_eye(app_t *a, eye_event_t ev)
-{
-    static const char *names[] = { "", "wink L", "wink R", "both held", "blink" };
-    eye_t *e = &a->eye;
-    char m[96];
-    if (ev != EYE_EV_NONE)
-        snprintf(m, sizeof m, "eye: %s", names[ev]);
-    else if (e->miss != EYE_MISS_NONE)
-        snprintf(m, sizeof m, "eye: miss, %s", eye_miss_name(e->miss));
-    else
-        return;
-    e->miss = EYE_MISS_NONE;
-    size_t n = strlen(m);
-    snprintf(m + n, sizeof m - n, " %lums peak L=%d R=%d", (unsigned long)e->ep_ms,
-             (int)(e->peak[EYE_L] * 100.0f), (int)(e->peak[EYE_R] * 100.0f));
-    say(a, m);
 }
 
 void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
@@ -375,22 +275,39 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
     a->raw_eye[EYE_R] = right;
 
     if (a->gate == GATE_CALIBRATING) {
-        int measuring = a->cal_phase == CAL_OPEN || a->cal_phase == CAL_CLOSED;
-        if (measuring && after(now, a->cal_phase_start_ms + CAL_SETTLE_MS)) {
+        if (after(now, a->cal_phase_start_ms + CAL_SETTLE_MS)) {
             cal_accum_t *c = a->cal_phase == CAL_OPEN ? &a->cal_open : &a->cal_closed;
             c->sum_eye[EYE_L] += left;
             c->sum_eye[EYE_R] += right;
-            c->sum_sq_eye[EYE_L] += (float)left * (float)left;
-            c->sum_sq_eye[EYE_R] += (float)right * (float)right;
             c->n_eye++;
         }
         return;
     }
 
     eye_event_t ev = eye_process(&a->eye, left, right, now);
-    log_eye(a, ev);
+    if(!a->rdy&&eye_ready(&a->eye)){
+        a->rdy=1;
+        a->io->beep(TONE_CAL_OK,120);
+        say(a,"eyes learned from blinks");
+    }
+    if(ev==EYE_EV_BOTH_LONG){
+        if(a->opt){
+            app_toggle_pause(a,now);
+            eye_mute(&a->eye);
+        }
+        return;
+    }
     if (a->gate != GATE_ARMED || ev == EYE_EV_NONE || ev == EYE_EV_BLINK)
         return;
+    if(ev==EYE_EV_ARM_LEFT||ev==EYE_EV_ARM_RIGHT){
+        a->io->beep(ev==EYE_EV_ARM_LEFT?TONE_CLICK:TONE_RCLICK,ev==EYE_EV_ARM_LEFT?25:60);
+        return;
+    }
+    if((ev==EYE_EV_WINK_LEFT||ev==EYE_EV_WINK_RIGHT||ev==EYE_EV_BOTH_HOLD)&&a->move_ms&&after(a->move_ms+CLICK_STILL_MS,a->eye.ep_start_ms)){
+        say(a,"eye closure ignored: head was moving");
+        if(ev==EYE_EV_BOTH_HOLD)eye_mute(&a->eye);
+        return;
+    }
 
     switch (ev) {
     case EYE_EV_WINK_LEFT:
@@ -412,9 +329,6 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
         say(a, "right click");
         break;
     case EYE_EV_BOTH_HOLD:
-#if !ENABLE_DRAG
-        break;
-#endif
         if (a->dragging) {
             stop_drag(a);
             a->io->beep(TONE_DRAG_OFF, 120);
@@ -426,6 +340,17 @@ void app_on_eyes(app_t *a, uint16_t left, uint16_t right, uint32_t now)
             a->io->beep(TONE_DRAG_ON, 120);
             say(a, "drag held");
         }
+        break;
+    case EYE_EV_BLINK2:
+        if(!a->opt||a->dragging)break;
+        send_buttons(a,a->buttons|MOUSE_BTN_LEFT);
+        a->left_release_ms=now+CLICK_PRESS_MS;
+        a->reclick_ms=now+CLICK_PRESS_MS+DBL_CLICK_GAP_MS;
+        a->io->beep(TONE_CLICK,80);
+        say(a,"double click");
+        break;
+    case EYE_EV_BLINK3:
+        if(a->opt)app_recenter(a);
         break;
     default:
         break;
@@ -464,6 +389,13 @@ void app_tick(app_t *a, uint32_t now)
         if (!a->dragging)
             send_buttons(a, (uint8_t)(a->buttons & ~MOUSE_BTN_LEFT));
     }
+    if(a->reclick_ms&&after(now,a->reclick_ms)){
+        a->reclick_ms=0;
+        if(!a->dragging){
+            send_buttons(a,a->buttons|MOUSE_BTN_LEFT);
+            a->left_release_ms=now+CLICK_PRESS_MS;
+        }
+    }
     if (a->right_release_ms && after(now, a->right_release_ms)) {
         a->right_release_ms = 0;
         send_buttons(a, (uint8_t)(a->buttons & ~MOUSE_BTN_RIGHT));
@@ -476,25 +408,7 @@ void app_tick(app_t *a, uint32_t now)
     }
 
     /* calibration phases */
-    if (a->gate == GATE_CALIBRATING && a->cal_stepped) {
-        uint32_t measure_ms = CAL_SETTLE_MS + CAL_STEP_SAMPLE_MS;
-        int waiting = a->cal_phase == CAL_WAIT_OPEN || a->cal_phase == CAL_WAIT_CLOSED;
-        if (waiting && after(now, a->cal_phase_start_ms + CAL_STEP_TIMEOUT_MS)) {
-            app_cal_cancel(a, now);
-        } else if (a->cal_phase == CAL_OPEN && after(now, a->cal_phase_start_ms + measure_ms)) {
-            char m[96];
-            snprintf(m, sizeof m, "cal: open measured  L=%d (noise %d)  R=%d (noise %d)",
-                     (int)cal_mean(&a->cal_open, EYE_L), (int)cal_std(&a->cal_open, EYE_L),
-                     (int)cal_mean(&a->cal_open, EYE_R), (int)cal_std(&a->cal_open, EYE_R));
-            say(a, m);
-            a->cal_phase = CAL_WAIT_CLOSED;
-            a->cal_phase_start_ms = now;
-            a->io->beep(TONE_CAL_CLOSE, 300);
-            say(a, "cal: now CLOSE both eyes and press SPACE (open them at the next beep)");
-        } else if (a->cal_phase == CAL_CLOSED && after(now, a->cal_phase_start_ms + measure_ms)) {
-            finish_calibration(a);
-        }
-    } else if (a->gate == GATE_CALIBRATING) {
+    if (a->gate == GATE_CALIBRATING) {
         if (a->cal_phase == CAL_OPEN && after(now, a->cal_phase_start_ms + CAL_OPEN_MS)) {
             a->cal_phase = CAL_CLOSED;
             a->cal_phase_start_ms = now;
