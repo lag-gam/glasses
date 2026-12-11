@@ -351,8 +351,22 @@ static void test_calibration(void)
     /* Bad calibration: user forgot to close eyes. */
     button = 1; step_ms(BUTTON_HOLD_MS + 50); button = 0;
     step_ms(CAL_OPEN_MS + CAL_CLOSED_MS + 500);
-    CHECK(app.gate == GATE_ARMED && fabsf(app.eye.ch[0].closed_level - 2900) < 60,
-          "failed calibration keeps previous eye levels");
+    CHECK(app.gate == GATE_PAUSED && fabsf(app.eye.ch[0].closed_level - 2900) < 60,
+          "failed calibration keeps previous eye levels and pauses");
+
+    /* A mis-aimed sensor that reads "closed" all the time must not click
+     * the moment the board is armed. */
+    eye_closed[0] = 1;
+    step_ms(100);
+    s = nrep;
+    app_toggle_pause(&app, now);
+    step_ms(1000);
+    CHECK(app.gate == GATE_ARMED && count_presses(s, 0xFF) == 0, "arming with an eye stuck closed: no click");
+    eye_closed[0] = 0;
+    step_ms(300);
+    s = nrep;
+    close_eyes(0, 1, 350);
+    CHECK(count_presses(s, MOUSE_BTN_RIGHT) == 1, "once both eyes read open, winks click again");
 }
 
 /* Drag-and-drop set: cursor and drag work, but a nod or shake mid-drag must

@@ -215,11 +215,19 @@ static void finish_calibration(app_t *a)
                      (int)fmaxf(cal_std(o, ch), cal_std(c, ch)), (int)need[ch],
                      pass[ch] ? "ok" : "TOO SMALL");
             say(a, m);
+            const char *eye = ch == EYE_L ? "L" : "R";
+            if (open[ch] < EYE_PINNED_LOW && closed[ch] < EYE_PINNED_LOW) {
+                snprintf(m, sizeof m, "cal: %s reads near 0 open and closed: sensor is touching skin or too close, back it off", eye);
+                say(a, m);
+            } else if (open[ch] > EYE_PINNED_HIGH && closed[ch] > EYE_PINNED_HIGH) {
+                snprintf(m, sizeof m, "cal: %s reads near max open and closed: sensor sees nothing, aim it closer at the eye", eye);
+                say(a, m);
+            }
         }
     }
 
     eye_reset_episode(&a->eye);
-    a->gate = GATE_ARMED;
+    a->gate = ok ? GATE_ARMED : GATE_PAUSED;    /* don't click on levels that just failed */
     a->cal_stepped = 0;
     if (ok) {
         a->calibrated = 1;
@@ -232,6 +240,7 @@ static void finish_calibration(app_t *a)
         else
             say(a, pass[EYE_L] ? "cal: RIGHT eye changed too little, kept old eye calibration"
                                : "cal: LEFT eye changed too little, kept old eye calibration");
+        say(a, "cal: paused so nothing clicks; press p to arm with the old calibration");
     }
 }
 

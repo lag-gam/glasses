@@ -78,6 +78,8 @@
 #define EYE_BASELINE_SHIFT     9           /* open-level tracking, tau ~ 2.5 s */
 #define EYE_MIN_SPAN_COUNTS    30          /* open/closed gap floor, in counts */
 #define EYE_MIN_SNR            6.0f        /* and the gap must be this many times the noise */
+#define EYE_PINNED_LOW         300         /* reading below this: sensor touching or too close */
+#define EYE_PINNED_HIGH        3900        /* reading above this: sensor sees nothing */
 
 #define BLINK_SYNC_MS          80          /* both eyes closing within this = blink candidate */
 #define BLINK_MAX_MS           250         /* blinks shorter than this are ignored */
