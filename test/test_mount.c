@@ -8,6 +8,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int failures;
 #define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -189,6 +190,34 @@ int main(void)
         hold(&h, 12, 0, 5, &now);
         CHECK(fabsf(head_rel_pitch(&h) - 12) < 1.5f && fabsf(head_rel_roll(&h)) < 1.5f,
               "after learning: chin down 12 gave pitch %.1f roll %.1f", head_rel_pitch(&h), head_rel_roll(&h));
+    }
+
+    /* Pointer mode (the default): turning right moves right, chin down moves down. */
+    {
+        struct { float r[3]; int wx, wy; const char *what; } cases[] = {
+            { { 0, 0, -60 },  1,  0, "turn right" },
+            { { 0, 0,  60 }, -1,  0, "turn left" },
+            { { 0, 60, 0 },   0,  1, "chin down" },
+            { { 0, -60, 0 },  0, -1, "chin up" },
+        };
+        for (int c = 0; c < 4; c++) {
+            head_init(&h);
+            h.ptr = 1;
+            neutral(&h, 0, 0);
+            hold(&h, 0, 0, 3, &now);
+            int sx = 0, sy = 0;
+            for (int i = 0; i < 10; i++) {
+                imu_sample_t s2 = pose(0, 0, cases[c].r);
+                head_update(&h, &s2, 0.02f, now += 20);
+                int8_t dx, dy, wh, pn;
+                head_point(&h, 0.02f, 0, &dx, &dy, &wh, &pn);
+                sx += dx;
+                sy += dy;
+            }
+            int ok = (cases[c].wx ? sx * cases[c].wx > 20 : abs(sx) < 10) &&
+                     (cases[c].wy ? sy * cases[c].wy > 20 : abs(sy) < 10);
+            CHECK(ok, "pointer %s: dx %d dy %d", cases[c].what, sx, sy);
+        }
     }
 
     printf(failures ? "%d FAILED\n" : "mount: ALL PASSED\n", failures);
