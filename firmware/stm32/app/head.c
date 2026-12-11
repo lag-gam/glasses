@@ -38,6 +38,9 @@ static int reframe(head_t *h, const float up_head[3])
     float g[3], lf[3], u[3], l[3], f[3], bias[3], up[3], gm[3];
     to_raw(up_head, g);
     to_raw(h->left, lf);
+    if (h->vflip)                   /* frame from the unflipped left, or y would mirror left/right too */
+        for (int i = 0; i < 3; i++)
+            lf[i] = -lf[i];
     float n = sqrtf(dot3(g, g));
     if (n < 0.5f)
         return 0;
@@ -67,6 +70,9 @@ static int reframe(head_t *h, const float up_head[3])
     to_head(up, h->up);
     to_head(gm, h->gm);
     to_head(lf, h->left);
+    if (h->vflip)
+        for (int i = 0; i < 3; i++)
+            h->left[i] = -h->left[i];
     h->init = 0;                    /* re-seed pitch and roll in the new frame */
     return 1;
 }
@@ -149,6 +155,13 @@ void head_clear_motion(head_t *h)
     h->acc_x = h->acc_y = h->acc_wheel = h->acc_pan = 0.0f;
 }
 
+void head_flip_vertical(head_t *h)
+{
+    for (int i = 0; i < 3; i++)
+        h->left[i] = -h->left[i];
+    h->vflip ^= 1u;
+}
+
 void head_learn_start(head_t *h,uint32_t now)
 {
     h->lrn=1;
@@ -194,6 +207,7 @@ static head_event_t ptr_update(head_t *h,const float *g,float dt,uint32_t now)
             ev=HEAD_EV_AXIS_FAIL;
             if(n>3.0f){
                 for(int i=0;i<3;i++)h->left[i]=-h->lv[i]/n;
+                h->vflip=0;
                 ev=HEAD_EV_AXIS_OK;
             }
         }
@@ -359,7 +373,7 @@ static int8_t take(float *acc, float add)
 void head_motion(head_t *h, float dt, int scroll_mode,
                  int8_t *dx, int8_t *dy, int8_t *wheel, int8_t *pan)
 {
-    float sp=speed_curve(head_rel_pitch(h))*h->gain;
+    float sp=speed_curve(head_rel_pitch(h))*h->gain*(h->vflip?-1.0f:1.0f);
     float sr=speed_curve(head_rel_roll(h))*h->gain;
 
     *dx = *dy = *wheel = *pan = 0;

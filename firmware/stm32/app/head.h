@@ -54,6 +54,7 @@ typedef struct {
     float    up[3],left[3],gm[3],lv[3];
     float    yr,pr;
     uint8_t  still,lrn,ptr;
+    uint8_t  vflip;                         /* y key: left is negated, cursor up/down inverted */
     uint32_t lrn_ms;
 } head_t;
 
@@ -71,6 +72,9 @@ head_event_t head_update(head_t *h, const imu_sample_t *s, float dt, uint32_t no
 /* Set the neutral pose from a still head: acc and gyro bias are means in the
  * current head frame. Also rebuilds the head frame so gravity is "up". */
 void head_set_frame_neutral(head_t *h, const float acc[3], const float bias[3]);
+
+/* Invert up/down in both tilt and pointer mode (console y). */
+void head_flip_vertical(head_t *h);
 
 /* Tilt relative to neutral, deg. */
 float head_rel_pitch(const head_t *h);

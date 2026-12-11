@@ -106,7 +106,7 @@ static void handle_console(uint32_t now)
         case 't': app.ptr^=1u; console_printf("%s mode\r\n",app.ptr?"pointer":"tilt"); break;
         case 'n': app_learn_axis(&app,now); break;
         case 'e': stream_eye^=1u; break;
-        case 'y': for(int i=0;i<3;i++)app.head.left[i]=-app.head.left[i]; console_write("up/down flipped\r\n"); break;
+        case 'y': head_flip_vertical(&app.head); console_write("up/down flipped\r\n"); break;
         case 'k': app.eye.tm^=1u; eye_reset_episode(&app.eye); console_printf("%s clicks\r\n",app.eye.tm?"timed":"wink"); break;
         case 'o': app.opt^=1u; console_printf("optical extras %s\r\n",app.opt?"on":"off"); break;
         case 'b': buzzer_beep(3000, 150); break;
